@@ -76,6 +76,23 @@ def continuity(statements: list[AccountStatement]) -> list[str]:
     return rows
 
 
+def explain(password: str, data: bytes) -> str:
+    """Why a password may have failed, without showing it."""
+    letters = sum(c.isalpha() for c in password)
+    digits = sum(c.isdigit() for c in password)
+    others = len(password) - letters - digits
+    hints = [f"{len(password)} characters arrived ({letters} letters, {digits} digits, {others} other)"]
+    if any(ord(c) < 32 for c in password):
+        hints.append("it contains an invisible control character (Ctrl+V does not paste here: type it)")
+    if password != password.strip():
+        hints.append("it starts or ends with a space")
+    if any(c.isalpha() for c in password):
+        hints.append("letters: " + ("all capitals" if password.upper() == password else "some small letters"))
+    reader = PdfReader(BytesIO(data[data.find(b"%PDF-") :]))
+    hints.append("second PDF library: " + ("accepts it" if reader.decrypt(password) else "also rejects it"))
+    return "Check: " + "; ".join(hints) + "."
+
+
 def check_folder(folder: Path, seen: list[AccountStatement]) -> list[str]:
     bank = folder.name.lower()
     if bank not in BANKS:
@@ -94,7 +111,7 @@ def check_folder(folder: Path, seen: list[AccountStatement]) -> list[str]:
                     parse_file(bank, data, password)
                     break
                 except StatementError:
-                    print("  That password does not open the file, try again.")
+                    print("  That password does not open the file. " + explain(password, data))
                     password = None
             if password is None:
                 sys.exit("Stopped: no working password.")
