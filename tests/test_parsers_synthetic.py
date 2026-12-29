@@ -448,3 +448,12 @@ def test_easybank() -> None:
 def test_easybank_misread_amount_is_reported() -> None:
     (st,) = easybank.parse(amend(easybank_lines(), (236, 508), "90,00+"))  # a payment misread
     assert st.errors
+
+
+def test_icici_account_without_transactions_has_no_section() -> None:
+    # ICICI leaves out the section of an account with no bookings that month; the summary still lists it
+    lines = [ln for ln in icici_lines() if ln.page == 1 and ln.top < 526]
+    nre, nro = icici.parse(lines)
+    assert nre.errors == [] and nro.errors == []
+    assert (nro.account, nro.bookings, nro.opening, nro.closing) == ("2222", [], D("1008.00"), D("1008.00"))
+    assert "summary" in nro.note

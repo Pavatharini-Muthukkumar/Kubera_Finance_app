@@ -128,9 +128,23 @@ def parse(lines: list[Line]) -> list[AccountStatement]:
         st.check()
         statements.append(st)
 
-    missing = set(summary) - {s.account for s in sections}
-    if missing:
-        statements[0].errors.append(
-            f"ICICI accounts in summary but without a section: {sorted(mask(a) for a in missing)}"
+    # An account with no bookings in the period has no section at all (seen in 7 of 12 months, 2026):
+    # its balance is taken from the summary. Month-to-month continuity checks confirm it later.
+    start = sections[0].start if sections else None
+    end = sections[0].end if sections else None
+    for account in summary.keys() - {s.account for s in sections}:
+        acc_type, balance = summary[account]
+        statements.append(
+            AccountStatement(
+                bank=BANK,
+                account=mask(account),
+                currency="INR",
+                period_start=start,
+                period_end=end,
+                opening=balance,
+                closing=balance,
+                account_type=acc_type,
+                note="no transactions section; balance from the page-1 summary",
+            )
         )
     return statements

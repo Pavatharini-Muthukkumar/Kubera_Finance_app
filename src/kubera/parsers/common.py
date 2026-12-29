@@ -70,6 +70,7 @@ class AccountStatement:
     bookings: list[Booking] = field(default_factory=list)
     account_type: str = ""
     errors: list[str] = field(default_factory=list)
+    note: str = ""  # how the figures were obtained, when not from a transactions table
 
     def check(self) -> None:
         """Opening + bookings must equal closing. Adds to self.errors, never raises."""
