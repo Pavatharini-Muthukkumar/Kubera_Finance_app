@@ -15,3 +15,6 @@ __pycache__/
 tests/private/
 KUBERA_STATEMENT_FINDINGS.md
 *.egg-info/
+.coverage
+coverage.xml
+htmlcov/
