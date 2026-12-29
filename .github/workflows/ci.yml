@@ -39,13 +39,19 @@ jobs:
   secrets:
     name: secret scan
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0  # scan the whole history, not only the last commit
-      - uses: gitleaks/gitleaks-action@v3
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # gitleaks is run directly on the full history. The gitleaks action scans only the pushed range
+      # (first new commit's parent onwards), which fails when the push contains a root commit.
+      - name: Install gitleaks (checksum verified)
+        run: |
+          V=8.24.3
+          BASE=https://github.com/gitleaks/gitleaks/releases/download/v$V
+          curl -sSfL -o "gitleaks_${V}_linux_x64.tar.gz" "$BASE/gitleaks_${V}_linux_x64.tar.gz"
+          curl -sSfL -o checksums.txt "$BASE/gitleaks_${V}_checksums.txt"
+          grep " gitleaks_${V}_linux_x64.tar.gz$" checksums.txt | sha256sum -c -
+          tar -xzf "gitleaks_${V}_linux_x64.tar.gz" -C "$RUNNER_TEMP" gitleaks
+      - name: Scan every commit for secrets
+        run: '"$RUNNER_TEMP/gitleaks" git --redact --verbose --exit-code 1 .'
