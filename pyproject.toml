@@ -9,7 +9,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10"]
+dev = ["pytest>=8", "pytest-cov>=6", "ruff>=0.6", "mypy>=1.10", "pip-audit>=2.7"]
 
 [build-system]
 requires = ["setuptools>=69"]
@@ -38,3 +38,11 @@ packages = ["kubera"]
 [[tool.mypy.overrides]]
 module = ["pdfplumber", "pdfplumber.*"]
 ignore_missing_imports = true
+
+[tool.coverage.run]
+source = ["kubera"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
