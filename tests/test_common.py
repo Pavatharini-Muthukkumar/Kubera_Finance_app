@@ -81,3 +81,39 @@ def test_statement_check_flags_wrong_closing() -> None:
 def test_open_pdf_rejects_non_pdf() -> None:
     with pytest.raises(StatementError):
         open_pdf(b"hello, not a pdf")
+
+
+def _blank_pdf(password: str | None = None) -> bytes:
+    from io import BytesIO
+
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    if password:
+        writer.encrypt(password, algorithm="AES-256")
+    buf = BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def test_open_pdf_skips_stray_bytes_before_header() -> None:
+    from kubera.parsers.common import read_lines
+
+    with open_pdf(b"\x22\xd7\xa6" + _blank_pdf()) as pdf:
+        assert read_lines(pdf) == []
+
+
+def test_locked_pdf_opens_only_with_its_password(tmp_path: object) -> None:
+    from pathlib import Path
+
+    from kubera.parsers.common import read_file
+
+    locked = _blank_pdf(password="made-up-test-password")
+    with pytest.raises(StatementError):
+        open_pdf(locked)
+    with pytest.raises(StatementError):
+        open_pdf(locked, "wrong")
+    path = Path(str(tmp_path)) / "locked.pdf"
+    path.write_bytes(locked)
+    assert read_file(str(path), "made-up-test-password") == []
