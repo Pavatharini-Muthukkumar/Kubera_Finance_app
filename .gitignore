@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Do NOT upload any of these to GitHub
 .env
 .env.*
@@ -32,3 +33,28 @@ secret_*.json
 # VSCode & Colab
 .vscode/
 .colab/
+=======
+﻿# Bank statements and secrets never go into git
+*.pdf
+*.pem
+.env
+*.env
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Private: real balances and names
+tests/private/
+KUBERA_STATEMENT_FINDINGS.md
+*.egg-info/
+.coverage
+coverage.xml
+htmlcov/
+
+# Private statements, reports and text dumps
+samples/
+>>>>>>> main

@@ -1,0 +1,51 @@
+# Runs on every push and pull request. The real sample statements are private and not in the repo,
+# so their tests skip here; the synthetic statements in tests/test_parsers_synthetic.py cover the parsers.
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: lint, types, tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Lint
+        run: ruff check .
+      - name: Format
+        run: ruff format --check .
+      - name: Types
+        run: mypy
+      - name: Tests with coverage floor (90%)
+        run: pytest --cov --cov-report=term-missing
+      # CVE-2026-137940 (Pillow ImageMath): no fixed release yet (checked 2026-12-29). Kubera, pdfplumber,
+      # pdfminer and pypdf never call ImageMath; pdfplumber imports Pillow only to render page images,
+      # which Kubera does not do. Remove the ignore when a fixed Pillow is out.
+      - name: Dependency audit (known vulnerabilities)
+        run: pip-audit --skip-editable --ignore-vuln CVE-2026-137940
+
+  secrets:
+    name: secret scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # scan the whole history, not only the last commit
+      - uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

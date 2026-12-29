@@ -4,14 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kubera-finance"
-version = "2.0.0"
-description = "Bank statements (DKB, N26, Deutsche Bank, Barclays) to categorised transactions in Supabase"
+version = "2.1.0"
+description = "Bank statements (German and Indian banks) to categorised transactions in Supabase"
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "Pavatharini Muthukkumar" }]
 dependencies = [
     "pandas>=2.2",
     "pdfplumber>=0.11",
+    "pypdf[crypto]>=5",
     "openpyxl>=3.1",
     "python-dotenv>=1.0",
     "google-genai>=1.0",
@@ -19,7 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 supabase = ["supabase>=2.0"]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "pytest-cov>=6", "ruff>=0.6", "mypy>=1.10", "pip-audit>=2.7"]
 
 [project.scripts]
 kubera = "kubera.cli:main"
@@ -29,3 +30,31 @@ include = ["kubera*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# Strict checks cover the statement parsers (kubera/parsers) and the checker script.
+# The earlier pipeline modules are brought under them one by one.
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+include = ["kubera/parsers/**/*.py", "scripts/**/*.py", "tests/test_common.py",
+           "tests/test_parsers_synthetic.py", "tests/test_real_statements.py", "tests/test_upi.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+packages = ["kubera.parsers"]
+
+[[tool.mypy.overrides]]
+module = ["pdfplumber", "pdfplumber.*"]
+ignore_missing_imports = true
+
+[tool.coverage.run]
+source = ["kubera.parsers"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
