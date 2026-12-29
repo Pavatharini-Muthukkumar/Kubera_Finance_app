@@ -61,6 +61,8 @@ def test_sample_statement(bank: str) -> None:
         assert s.opening == Decimal(w["opening"])
         assert s.closing == Decimal(w["closing"])
         assert len(s.bookings) == w["bookings"]
+        if "upi" in w:
+            assert sum(1 for b in s.bookings if "upi_payee" in b.extra) == w["upi"]
 
 
 @pytest.mark.parametrize("bank", sorted(b for b in EXPECTED if EXPECTED[b]["accounts"][0]["bookings"] > 1))

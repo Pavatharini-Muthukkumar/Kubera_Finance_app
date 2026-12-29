@@ -166,6 +166,7 @@ class RawRow:
     printed: list[Decimal]  # every amount on the row except the balance (may include 0.00 fillers)
     balance: Decimal
     kind: str = ""
+    extra: dict[str, str] = field(default_factory=dict)
 
 
 def bookings_from_running_balance(
@@ -187,7 +188,7 @@ def bookings_from_running_balance(
                 f"{label} row {i} ({row.booked}, {row.text[:40]!r}): balance moved by {delta}, "
                 f"printed amounts {[str(a) for a in row.printed]}"
             )
-        bookings.append(Booking(row.booked, row.text, delta, row.balance, row.kind))
+        bookings.append(Booking(row.booked, row.text, delta, row.balance, row.kind, dict(row.extra)))
         previous = row.balance
     return bookings, errors
 

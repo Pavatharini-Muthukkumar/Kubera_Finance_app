@@ -16,10 +16,12 @@ from kubera.parsers.common import (
     Line,
     RawRow,
     StatementError,
+    Word,
     amounts_in,
     bookings_from_running_balance,
     mask,
 )
+from kubera.parsers.upi import split_hdfc_upi
 
 BANK = "HDFC"
 _DATE = re.compile(r"^\d{2}/\d{2}/\d{4}$")
@@ -27,6 +29,42 @@ _DATE_X_MAX = 100.0  # date column
 _TEXT_X = (100.0, 290.0)  # narration column
 _AMOUNT_X_MIN = 290.0
 _CONTINUATION_GAP = 12.0
+_FULL_LINE_X1 = 266.0  # narration lines cut inside a word end at x1 >= 266 (Nov 2026 sample: 266.6 to 269.3)
+
+
+def _join_wrapped(lines: list[list[Word]]) -> str:
+    """Join narration lines. The column breaks at a space (dropped), after "@" or "-", inside a number,
+    or, on a full line, inside a word. Only the first case needs a space back."""
+    out = ""
+    prev: Word | None = None
+    for words in lines:
+        if not words:
+            continue
+        text = " ".join(w.text for w in words)
+        if prev is None:
+            out = text
+        else:
+            a, b = prev.text[-1], text[0]
+            glued = a in "@-" or (a.isdigit() and b.isdigit()) or (prev.x1 >= _FULL_LINE_X1 and a.isalpha())
+            out += text if glued else " " + text
+        prev = words[-1]
+    return out
+
+
+def _upi_extra(text: str) -> dict[str, str]:
+    f = split_hdfc_upi(text)
+    if f is None:
+        return {}
+    extra = {
+        "upi_payee": f.payee,
+        "upi_vpa": f.vpa,
+        "upi_ifsc": f.ifsc,
+        "upi_ref": f.ref,
+        "upi_remark": f.remark,
+    }
+    if f.value_date:
+        extra["value_date"] = f.value_date.isoformat()
+    return extra
 
 
 def _d(text: str) -> date:
@@ -55,7 +93,7 @@ def parse(lines: list[Line]) -> list[AccountStatement]:
         first = ln.words[0]
         amounts = [a for a in amounts_in(ln.words, ".") if a[0].x0 >= _AMOUNT_X_MIN]
         if _DATE.match(first.text) and first.x0 < _DATE_X_MAX and len(amounts) >= 2:
-            parts = [w.text for w in ln.between(*_TEXT_X)]
+            parts = [ln.between(*_TEXT_X)]
             prev_top = ln.top
             j = i + 1
             while j < len(lines):
@@ -66,12 +104,13 @@ def parse(lines: list[Line]) -> list[AccountStatement]:
                     or not (_TEXT_X[0] <= nxt.first_x() < _TEXT_X[1])
                 ):
                     break
-                parts.extend(w.text for w in nxt.between(*_TEXT_X))
+                parts.append(nxt.between(*_TEXT_X))
                 prev_top = nxt.top
                 j += 1
             balance = amounts[-1][1]
             printed = [a for _, a in amounts[:-1]]
-            rows.append(RawRow(_d(first.text), " ".join(parts), printed, balance))
+            text = _join_wrapped(parts)
+            rows.append(RawRow(_d(first.text), text, printed, balance, extra=_upi_extra(text)))
             i = j
         else:
             i += 1
