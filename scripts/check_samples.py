@@ -5,7 +5,8 @@ Usage (in your own terminal, from the project folder):
     The text of every failing statement is saved to samples\\dump\\ (git-ignored) for debugging.
 
 The folder name says the bank: icici, hdfc, axis, trade_republic, easybank.
-For locked PDFs the password is asked once per folder with hidden input. It is kept in memory only,
+For locked PDFs a password is asked (hidden input) only when none typed before opens the file.
+Passwords are kept in memory only,
 unlocked PDFs are never written to disk, and the report contains no password.
 """
 
@@ -90,7 +91,46 @@ def explain(password: str, data: bytes) -> str:
         hints.append("letters: " + ("all capitals" if password.upper() == password else "some small letters"))
     reader = PdfReader(BytesIO(data[data.find(b"%PDF-") :]))
     hints.append("second PDF library: " + ("accepts it" if reader.decrypt(password) else "also rejects it"))
+    for name, variant in variants(password):
+        if PdfReader(BytesIO(data[data.find(b"%PDF-") :])).decrypt(variant):
+            hints.append(f"BUT it opens with {name}: retype it that way")
+            break
     return "Check: " + "; ".join(hints) + "."
+
+
+def variants(password: str) -> list[tuple[str, str]]:
+    """Common slips: keyboard layout, Caps Lock, day and month swapped."""
+    swap_yz = password.translate(str.maketrans("yzYZ", "zyZY"))
+    found = [
+        ("Y and Z swapped (keyboard layout)", swap_yz),
+        ("small letters", password.lower()),
+        ("capitals", password.upper()),
+        ("letter case inverted (Caps Lock)", password.swapcase()),
+    ]
+    digits = "".join(c for c in password if c.isdigit())
+    if len(digits) == 4 and password.endswith(digits):
+        found.append(("the 4 digits as MMDD instead of DDMM", password[:-4] + digits[2:] + digits[:2]))
+    return [(n, v) for n, v in found if v != password]
+
+
+def opens(data: bytes, password: str) -> bool:
+    return bool(PdfReader(BytesIO(data[data.find(b"%PDF-") :])).decrypt(password))
+
+
+def unlock(name: str, data: bytes, known: list[str]) -> str | None:
+    """A password that opens this file: one that worked before, or a new one typed by the owner."""
+    for password in known:
+        if opens(data, password):
+            return password
+    for _ in range(3):
+        password = getpass.getpass(f"Password for {name} (hidden, Enter alone to skip this file): ")
+        if not password:
+            return None
+        if opens(data, password):
+            known.append(password)
+            return password
+        print("  That password does not open this file. " + explain(password, data))
+    return None
 
 
 def check_folder(folder: Path, seen: list[AccountStatement]) -> list[str]:
@@ -100,23 +140,17 @@ def check_folder(folder: Path, seen: list[AccountStatement]) -> list[str]:
     files = sorted(folder.glob("*.pdf"))
     if not files:
         return [f"| {bank} | (no PDF files) | | | |"]
-    password: str | None = None
+    known: list[str] = []
     rows = []
     for f in files:
         data = f.read_bytes()
+        password = unlock(f.name, data, known) if is_locked(data) else None
         if is_locked(data) and password is None:
-            for _ in range(3):
-                password = getpass.getpass(f"Password for {bank} PDFs (hidden): ")
-                try:
-                    parse_file(bank, data, password)
-                    break
-                except StatementError:
-                    print("  That password does not open the file. " + explain(password, data))
-                    password = None
-            if password is None:
-                sys.exit("Stopped: no working password.")
+            rows.append(f"| {bank} | {f.name} | - | - | FAIL: not opened, no working password |")
+            print(f"  {f.name}: SKIPPED, not opened")
+            continue
         try:
-            lines, statements = read_statement(bank, data, password if is_locked(data) else None)
+            lines, statements = read_statement(bank, data, password)
         except StatementError as exc:
             rows.append(f"| {bank} | {f.name} | - | - | FAIL: {exc} |")
             continue
