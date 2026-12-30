@@ -103,14 +103,14 @@ def test_locked_pdf_opens_with_the_typed_password(
     showing(monkeypatch, hdfc_lines())
     (inbox / "a.pdf").write_bytes(pdf("TEST0101"))
     (inbox / "b.pdf").write_bytes(pdf("TEST0101"))
-    typed = iter(["wrong", "TEST0101"])  # asked twice for the first file, never for the second
+    typed = iter(["", "wrong", "TEST0101"])  # a stray Enter does not skip; the second file is not asked
     monkeypatch.setattr(passwords.getpass, "getpass", lambda _prompt: next(typed))
     result = run(inbox, config, ask_password=passwords.PasswordPrompt())
     assert result.skipped == [] and len(result.transactions_inr) > 0
     assert "TEST0101" not in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("answers", [[""], ["no", "no", "no"]])
+@pytest.mark.parametrize("answers", [["", ""], ["no", "no", "no"]])
 def test_locked_pdf_without_a_working_password_is_skipped(
     answers: list[str], inbox: Path, config: Config, monkeypatch: pytest.MonkeyPatch
 ) -> None:

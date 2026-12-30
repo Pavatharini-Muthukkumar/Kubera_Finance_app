@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import getpass
+import logging
 from collections.abc import Callable
 from io import BytesIO
 
 from pypdf import PdfReader
+
+# pypdf warns about a damaged permissions entry in ICICI files; it does not affect reading them
+logging.getLogger("pypdf").setLevel(logging.ERROR)
 
 # (file name, its bytes) -> a password that opens it, or None to skip the file
 AskPassword = Callable[[str, bytes], str | None]
@@ -34,8 +38,10 @@ class PasswordPrompt:
         for password in self._known:
             if opens(data, password):
                 return password
+        prompt = f"Password for {name} (hidden, press Enter twice to skip this file): "
         for _ in range(3):
-            password = getpass.getpass(f"Password for {name} (hidden, Enter alone to skip this file): ")
+            # a pasted command can leave an Enter behind, which would skip the first file unseen
+            password = getpass.getpass(prompt) or getpass.getpass("  Nothing typed. " + prompt)
             if not password:
                 return None
             if opens(data, password):
