@@ -44,6 +44,13 @@ class Answers:
 
     def learn(self, kind: str, key: str, pair: Pair) -> None:
         self.data[kind][key if kind == "payments" else _key(key)] = list(pair)
+        self._save()
+
+    def forget(self, kind: str, key: str) -> None:
+        self.data[kind].pop(key, None)
+        self._save()
+
+    def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")

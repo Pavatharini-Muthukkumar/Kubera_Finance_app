@@ -61,13 +61,6 @@ def _run(args: argparse.Namespace) -> int:
     return 1 if result.skipped and not len(tx) and not len(inr) else 0
 
 
-def _load(path: Path) -> pd.DataFrame:
-    from kubera.upload import typed
-
-    df = pd.read_csv(path, keep_default_na=False)
-    return typed(df.rename(columns={"Amount (₹)": "Amount (€)", "Balance (₹)": "Balance (€)"}))
-
-
 def _tables(out: Path) -> list[tuple[Path, str]]:
     both = [(out / "transactions_inr.csv", "₹"), (out / "transactions.csv", "€")]
     return [(p, symbol) for p, symbol in both if p.exists()]
@@ -75,12 +68,13 @@ def _tables(out: Path) -> list[tuple[Path, str]]:
 
 def _review(args: argparse.Namespace) -> int:
     from kubera.answers import Answers, ask_owner
+    from kubera.book import read_table
     from kubera.categorize import categorize
 
     config, answers, out = load_config(args.config), None, Path(args.out)
     for path, symbol in _tables(out):
         answers = Answers(config)
-        df = _load(path)
+        df = read_table(path)
         done = ask_owner(df, answers, symbol, input, print)
         df = categorize(df, config)  # apply the answers here: no PDF or password is needed again
         (_in_rupees(df) if symbol == "₹" else df).to_csv(path, index=False)
@@ -94,18 +88,39 @@ def _review(args: argparse.Namespace) -> int:
 
 def _month(args: argparse.Namespace) -> int:
     from kubera.answers import month_totals
+    from kubera.book import SYMBOLS, load_book
 
-    for path, symbol in _tables(Path(args.out)):
-        totals, still_open = month_totals(_load(path), args.month)
+    book = load_book(Path(args.out), load_config(args.config))
+    for currency, rows in book.groupby("Currency"):
+        symbol = SYMBOLS.get(str(currency), str(currency))
+        totals, still_open = month_totals(rows, args.month)
         if totals.empty and not still_open:
             continue
-        print(f"\n{args.month} in {symbol}")
+        print(f"\n{args.month} in {symbol}, all accounts")
         for name, amount in totals.items():
             print(f"  {name:<36}{amount:>14,.2f} {symbol}")
         if still_open:
             print(
                 f"  {'No category yet':<36}{still_open:>14,.2f} {symbol}  (so a total above may be too low)"
             )
+    return 0
+
+
+def _page(args: argparse.Namespace) -> int:
+    try:
+        from streamlit.web import cli as streamlit_cli
+    except ImportError:
+        print('The page needs Streamlit: pip install -e ".[page]"')
+        return 1
+    # 127.0.0.1: only this computer can open the page, not others in the same network
+    # toolbarMode=viewer: hides Streamlit's "Deploy" button, private bookings must not go online
+    options = [
+        "--server.address=127.0.0.1",
+        "--browser.gatherUsageStats=false",
+        "--client.toolbarMode=viewer",
+    ]
+    page = Path(__file__).with_name("page.py")
+    streamlit_cli.main(["run", str(page), *options, "--", args.out], standalone_mode=False)
     return 0
 
 
@@ -159,7 +174,12 @@ def main(argv: list[str] | None = None) -> int:
     m = sub.add_parser("month", help="spending per category in one month")
     m.add_argument("month", help="for example 2026-11")
     m.add_argument("--out", default="out")
+    m.add_argument("--config", default=None)
     m.set_defaults(func=_month)
+
+    g = sub.add_parser("page", help="open the categories and monthly totals in the browser, on this computer")
+    g.add_argument("--out", default="out")
+    g.set_defaults(func=_page)
 
     u = sub.add_parser("upload", help="upsert an earlier run's output into Supabase")
     u.add_argument("--out", default="out")
