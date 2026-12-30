@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT))  # the demo uses the repo's own kubera package
 from kubera.categorize import gemini_generator  # noqa: E402
 from kubera.config import Config  # noqa: E402
 from kubera.pipeline import run  # noqa: E402
+from kubera.schema import CATEGORIES  # noqa: E402
 
 SAMPLE = ROOT / "examples" / "barclays_demo.xlsx"
 MAX_NEW_TEXTS_PER_UPLOAD = 60  # Gemini texts one upload may use
@@ -213,13 +214,14 @@ st.download_button(
 
 with st.expander("How does the hybrid decide?"):
     st.markdown(
-        """
+        f"""
 1. **Own-account rule.** Money moved between the owner's own accounts is a self transfer and excluded
    from spending. (Configured per user, so it is off in this demo.)
 2. **Merchant rules.** About 30 patterns for unmistakable German merchants (REWE, dm, Deutsche Bahn,
    Netflix …). Free, instant, and the same answer every time.
 3. **Gemini.** Every other text, ~40 per request, with the answer checked against a fixed table of
-   14 categories and 58 subcategories. An answer outside the table is rejected and the booking is
+   {len(CATEGORIES)} categories and {sum(map(len, CATEGORIES.values()))} subcategories.
+   An answer outside the table is rejected and the booking is
    marked *needs review*, never guessed.
 
 The rules are audited against Gemini with `kubera audit-rules`, which reports how often both agree.
