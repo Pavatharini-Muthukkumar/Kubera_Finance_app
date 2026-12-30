@@ -41,6 +41,11 @@ COLUMNS = [
     "needs_manual_input",
 ]
 
+# Transaction types that can name a private person: decided by rule or by the owner, never sent to Gemini.
+UPI = "UPI"
+PRIVATE_TRANSFER = "Private Transfer"
+PRIVATE_TYPES = {UPI, PRIVATE_TRANSFER}
+
 BOOL_COLUMNS = ["Contract", "Internal Transfer", "Excluded from Disposable Income", "needs_manual_input"]
 
 # Allowed Main Category -> Subcategories. The model may only answer with a pair

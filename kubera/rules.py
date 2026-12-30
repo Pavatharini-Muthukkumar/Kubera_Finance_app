@@ -55,12 +55,34 @@ RULES: list[tuple[str, str, str]] = [
     (r"\b(kontoführung|kontofuehrung|entgelt|gebühr)\b", "Banking", "Bank Fees"),
 ]
 
-_COMPILED = [(re.compile(p, re.I), m, s) for p, m, s in RULES]
-assert all(is_valid_category(m, s) for _, m, s in RULES), "rule outside the category table"
+# Rupee accounts have their own list: German shop names such as Norma, Penny or Otto are also
+# people's names, and in India a "hotel" is often a restaurant.
+RULES_INR: list[tuple[str, str, str]] = [
+    (r"\b(zepto|blinkit|bigbasket|instamart|jiomart|dmart)\b", "Groceries", "Supermarket"),
+    (r"\b(swiggy|zomato)\b", "Dining Out", "Delivery"),
+    (r"\b(uber|olacabs|ola cabs|ani technologies|rapido)\b", "Mobility", "Taxi"),
+    (r"\b(irctc|redbus|indian railways)\b", "Mobility", "Public Transport"),
+    (r"\b(makemytrip|goibibo|cleartrip|indigo airlines)\b", "Leisure", "Travel"),
+    (r"\b(netflix|spotify|hotstar)\b", "Leisure", "Subscription"),
+    (r"\b(bookmyshow|pvr)\b", "Leisure", "Cinema"),
+    (r"\b(amazon|flipkart|meesho)\b", "Shopping", "Online Shopping"),
+    (r"\b(myntra|ajio)\b", "Shopping", "Clothing"),
+    (r"\b(zerodha|groww)\b", "Savings", "Investments"),
+    (r"\b(apollo pharmacy|pharmeasy|netmeds)\b", "Health", "Pharmacy"),
+]
 
 
-def match(text: str) -> tuple[str, str] | None:
-    for pattern, main, sub in _COMPILED:
+def _compile(table: list[tuple[str, str, str]]) -> list[tuple[re.Pattern[str], str, str]]:
+    assert all(is_valid_category(m, s) for _, m, s in table), "rule outside the category table"
+    return [(re.compile(p, re.I), m, s) for p, m, s in table]
+
+
+_COMPILED = _compile(RULES)
+_COMPILED_INR = _compile(RULES_INR)
+
+
+def match(text: str, currency: str = "EUR") -> tuple[str, str] | None:
+    for pattern, main, sub in _COMPILED_INR if currency == "INR" else _COMPILED:
         if pattern.search(text or ""):
             return main, sub
     return None

@@ -21,6 +21,7 @@ class ExtractResult:
     balance: float | None = None
     balance_date: str | None = None  # YYYY-MM-DD of the closing balance
     warnings: list[str] = field(default_factory=list)
+    currency: str = "EUR"
 
 
 def read_pdf_lines(path: str | Path, max_pages: int | None = None) -> list[str]:

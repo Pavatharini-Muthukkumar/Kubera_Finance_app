@@ -13,13 +13,19 @@ from dotenv import load_dotenv
 from kubera.config import load_config
 
 
+def _in_rupees(df: pd.DataFrame) -> pd.DataFrame:
+    return df.rename(columns={"Amount (€)": "Amount (₹)", "Balance (€)": "Balance (₹)"})
+
+
 def _run(args: argparse.Namespace) -> int:
     from kubera.categorize import gemini_generator
+    from kubera.passwords import PasswordPrompt
     from kubera.pipeline import run
 
     config = load_config(args.config)
     generate = None if args.no_llm else gemini_generator(config.gemini_model)
-    result = run(Path(args.input), config, generate)
+    ask = PasswordPrompt() if sys.stdin.isatty() else None  # nobody to ask in a scheduled run
+    result = run(Path(args.input), config, generate, ask_password=ask)
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -37,6 +43,13 @@ def _run(args: argparse.Namespace) -> int:
     print(f"  recurring contracts:  {tx.loc[tx['Contract'], 'Contract ID'].nunique()}")
     print(f"  need manual category: {len(review)} -> {out / 'needs_review.csv'}")
     print(f"  accounts with balance: {len(result.accounts)} -> {out / 'accounts.csv'}")
+    inr = result.transactions_inr
+    if len(inr) or len(result.accounts_inr):
+        _in_rupees(inr).to_csv(out / "transactions_inr.csv", index=False)
+        result.accounts_inr.to_csv(out / "accounts_inr.csv", index=False)
+        waiting = int(inr["needs_manual_input"].sum())
+        print(f"{len(inr)} rupee transactions, kept apart from euros -> {out / 'transactions_inr.csv'}")
+        print(f"  need manual category: {waiting} (never sent to Gemini)")
     for msg in result.skipped + result.warnings:
         print(f"  ! {msg}")
 
@@ -44,8 +57,8 @@ def _run(args: argparse.Namespace) -> int:
         from kubera.upload import upload
 
         upload(tx, result.accounts)
-        print("uploaded to Supabase")
-    return 1 if result.skipped and not len(tx) else 0
+        print("uploaded to Supabase (euros only)")
+    return 1 if result.skipped and not len(tx) and not len(inr) else 0
 
 
 def _upload(args: argparse.Namespace) -> int:

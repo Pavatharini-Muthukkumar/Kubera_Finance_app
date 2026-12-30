@@ -13,7 +13,7 @@ import pandas as pd
 
 from kubera import rules
 from kubera.config import Config
-from kubera.schema import CATEGORIES, is_valid_category
+from kubera.schema import CATEGORIES, PRIVATE_TYPES, is_valid_category
 from kubera.transform import mark_excluded
 
 log = logging.getLogger(__name__)
@@ -213,6 +213,8 @@ def categorize(
       1. rule   -- a short list of unmistakable merchants (kubera/rules.py)
       2. gemini -- everything else; each distinct text is asked once, in
                    batches, and remembered in the cache so a re-run is free
+    Bookings that can name a private person (rupee accounts, UPI, private transfers) are never
+    sent to Gemini: without a rule they wait for review.
     With ``generate=None`` only rules and earlier Gemini answers are used.
     ``max_new_texts`` caps the Gemini calls of one run (the public demo).
     """
@@ -224,12 +226,14 @@ def categorize(
         return df.index[df["Main Category"].fillna("") == ""]
 
     for idx in open_rows():
-        hit = rules.match(str(df.at[idx, "text"]))
+        hit = rules.match(str(df.at[idx, "text"]), str(df.at[idx, "Currency"]))
         if hit:
             df.loc[idx, ["Main Category", "Subcategory", "Categorised By"]] = [*hit, "rule"]
 
     cache = CategoryCache(config.state_dir / "category_cache.json")
-    texts = sorted({t for t in df.loc[open_rows(), "text"] if t and cache.get(t) is None})
+    private = is_private(df)
+    askable = [i for i in open_rows() if not private[i]]
+    texts = sorted({t for t in df.loc[askable, "text"] if t and cache.get(t) is None})
     if max_new_texts is not None:
         texts = texts[:max_new_texts]
     calls = 0
@@ -241,7 +245,7 @@ def categorize(
             cache.put(text, *pair)
         cache.save()
 
-    for idx in open_rows():
+    for idx in askable:
         cached = cache.get(str(df.at[idx, "text"] or ""))
         if cached:
             source = "gemini" if any(cached) else ""  # Gemini looked and found no fitting category
@@ -255,13 +259,18 @@ def categorize(
     return df
 
 
+def is_private(df: pd.DataFrame) -> pd.Series:
+    """Rows whose text may name a private person and must stay on this computer."""
+    return (df["Currency"] == "INR") | df["Transaction Type"].isin(PRIVATE_TYPES)
+
+
 def rule_agreement(df: pd.DataFrame, config: Config, generate: Generate) -> pd.DataFrame:
     """Ask Gemini about every rule-decided text and compare: the rules' audit.
 
     Returns one row per distinct text with both answers and an ``agree`` flag,
     so the rules can be defended with a number ("rules and Gemini agree on 97%").
     """
-    ruled = df[df["Categorised By"] == "rule"]
+    ruled = df[(df["Categorised By"] == "rule") & ~is_private(df)]
     texts = sorted(set(ruled["text"]))
     answers, _ = _ask_all(generate, texts, config.gemini_batch_size)
     rows = []
