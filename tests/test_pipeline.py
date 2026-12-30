@@ -263,6 +263,14 @@ def test_contract_frequencies_are_not_confused():
     assert _frequency([0, 3, 40, 41, 100]) == ""                # irregular shopping
 
 
+def test_grid_distance_wraps_around_the_cycle():
+    from kubera.contracts import _off_grid
+
+    assert not _off_grid(29.0, 1.0, 30.4, 5)   # 2.4 days apart across the month end
+    assert _off_grid(16.0, 1.0, 30.4, 5)       # mid-cycle: 15 days off
+    assert not _off_grid(1.0, 1.0, 30.4, 0)    # on the grid exactly
+
+
 def test_source_file_is_a_name_not_a_local_path(config, tmp_path):
     inbox = tmp_path / "transactions"
     inbox.mkdir()

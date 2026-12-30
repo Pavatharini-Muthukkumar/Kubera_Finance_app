@@ -30,14 +30,18 @@ def _frequency(days: list[float]) -> str:
         if abs(gaps.median() - period) > max(tol, 0.25 * period):
             continue
         offsets = [d % period for d in days]
-
-        def misses(anchor):
-            return sum(min(abs(o - anchor), period - abs(o - anchor)) > tol for o in offsets)
-
-        best = min(misses(a) for a in offsets)  # the grid that fits most payments
+        # misses of the grid that fits most payments (each payment tried as the grid's anchor)
+        best = min(sum(_off_grid(o, anchor, period, tol) for o in offsets) for anchor in offsets)
         if 1 - best / len(days) >= MIN_REGULAR_SHARE:
             return name
     return ""
+
+
+def _off_grid(offset: float, anchor: float, period: float, tol: float) -> bool:
+    """True if a payment is more than `tol` days from the grid, measured around the cycle
+    (day 29 and day 1 of a 30.4-day cycle are 2.4 days apart, not 28)."""
+    distance = abs(offset - anchor)
+    return min(distance, period - distance) > tol
 
 
 def detect_contracts(df: pd.DataFrame) -> pd.DataFrame:
