@@ -313,6 +313,13 @@ def test_icici_account_without_section_complete_output() -> None:
     ]
 
 
+def test_icici_accounts_without_section_come_in_a_fixed_order() -> None:
+    # they came from a set, so their order changed from run to run
+    numbers = ["6666", "2222", "5555", "1111", "4444", "3333"]
+    statements = icici.parse([icici_summary(f"XXXXXXXX{n}", "7.00") for n in numbers])
+    assert [st.account for st in statements] == sorted(numbers)
+
+
 # ---------------------------------------------------------------- Axis
 
 

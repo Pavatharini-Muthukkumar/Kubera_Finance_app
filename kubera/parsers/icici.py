@@ -132,7 +132,7 @@ def parse(lines: list[Line]) -> list[AccountStatement]:
     # its balance is taken from the summary. Month-to-month continuity checks confirm it later.
     start = sections[0].start if sections else None
     end = sections[0].end if sections else None
-    for account in summary.keys() - {s.account for s in sections}:
+    for account in sorted(summary.keys() - {s.account for s in sections}):
         acc_type, balance = summary[account]
         statements.append(
             AccountStatement(
