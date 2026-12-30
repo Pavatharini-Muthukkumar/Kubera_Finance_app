@@ -24,6 +24,8 @@ def parse_amount(text: str) -> float | None:
         return None
     sign = -1.0 if s.startswith("-") or s.endswith("-") else 1.0
     s = s.strip("+-")
+    if not re.fullmatch(r"[\d.,]*\d[\d.,]*", s):  # a sign inside ("0-0", "2025-06-10"): not an amount
+        return None
     m = re.search(r"[.,](\d{2})$", s)
     if m:
         whole = re.sub(r"[.,]", "", s[: m.start()])
