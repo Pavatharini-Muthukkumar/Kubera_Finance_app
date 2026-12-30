@@ -58,3 +58,4 @@ htmlcov/
 # Private statements, reports and text dumps
 samples/
 >>>>>>> main
+.hypothesis/
