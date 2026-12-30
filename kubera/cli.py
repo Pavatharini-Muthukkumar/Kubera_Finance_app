@@ -61,6 +61,54 @@ def _run(args: argparse.Namespace) -> int:
     return 1 if result.skipped and not len(tx) and not len(inr) else 0
 
 
+def _load(path: Path) -> pd.DataFrame:
+    from kubera.upload import typed
+
+    df = pd.read_csv(path, keep_default_na=False)
+    return typed(df.rename(columns={"Amount (₹)": "Amount (€)", "Balance (₹)": "Balance (€)"}))
+
+
+def _tables(out: Path) -> list[tuple[Path, str]]:
+    both = [(out / "transactions_inr.csv", "₹"), (out / "transactions.csv", "€")]
+    return [(p, symbol) for p, symbol in both if p.exists()]
+
+
+def _review(args: argparse.Namespace) -> int:
+    from kubera.answers import Answers, ask_owner
+    from kubera.categorize import categorize
+
+    config, answers, out = load_config(args.config), None, Path(args.out)
+    for path, symbol in _tables(out):
+        answers = Answers(config)
+        df = _load(path)
+        done = ask_owner(df, answers, symbol, input, print)
+        df = categorize(df, config)  # apply the answers here: no PDF or password is needed again
+        (_in_rupees(df) if symbol == "₹" else df).to_csv(path, index=False)
+        if symbol == "€":
+            df[df["needs_manual_input"]].to_csv(out / "needs_review.csv", index=False)
+        print(f"{path.name}: {done} answered, {int(df['needs_manual_input'].sum())} payments still open")
+    if answers is None:
+        print("nothing to review: run `kubera run` first")
+    return 0
+
+
+def _month(args: argparse.Namespace) -> int:
+    from kubera.answers import month_totals
+
+    for path, symbol in _tables(Path(args.out)):
+        totals, still_open = month_totals(_load(path), args.month)
+        if totals.empty and not still_open:
+            continue
+        print(f"\n{args.month} in {symbol}")
+        for name, amount in totals.items():
+            print(f"  {name:<36}{amount:>14,.2f} {symbol}")
+        if still_open:
+            print(
+                f"  {'No category yet':<36}{still_open:>14,.2f} {symbol}  (so a total above may be too low)"
+            )
+    return 0
+
+
 def _upload(args: argparse.Namespace) -> int:
     from kubera.upload import upload
 
@@ -102,6 +150,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-llm", action="store_true", help="skip Gemini; use rules and the cache only")
     p.add_argument("--upload", action="store_true", help="upsert the result into Supabase")
     p.set_defaults(func=_run)
+
+    r = sub.add_parser("review", help="choose categories for open payments; Kubera remembers them")
+    r.add_argument("--out", default="out")
+    r.add_argument("--config", default=None)
+    r.set_defaults(func=_review)
+
+    m = sub.add_parser("month", help="spending per category in one month")
+    m.add_argument("month", help="for example 2026-11")
+    m.add_argument("--out", default="out")
+    m.set_defaults(func=_month)
 
     u = sub.add_parser("upload", help="upsert an earlier run's output into Supabase")
     u.add_argument("--out", default="out")

@@ -1,0 +1,147 @@
+"""What the owner taught Kubera: note words, names and single payments, each with a category.
+
+Stored in the private state folder on this computer only. The owner may use categories that are
+not in the fixed table ("Household > Maid"); the table limits only the rules and the model.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable, Iterator
+
+import pandas as pd
+
+from kubera import rules
+from kubera.config import Config
+from kubera.schema import CATEGORIES, UPI
+
+Pair = tuple[str, str]
+# what apps and the bank print when the payer typed nothing
+_NO_NOTE = re.compile(
+    r"(upi|upi ?intent|upi payment|pay|payment|paid|pay via .*|payment from phone|na|\W*|\d+)"
+)
+
+
+def _key(text: object) -> str:
+    return " ".join(str(text or "").lower().split())
+
+
+def own_note(row: pd.Series) -> str:
+    """The note the owner typed on a UPI payment, or "" if there is none."""
+    if row["Transaction Type"] != UPI or float(row["Amount (€)"]) >= 0:
+        return ""
+    note = _key(row["Purpose"])
+    return "" if _NO_NOTE.fullmatch(note) else note
+
+
+class Answers:
+    def __init__(self, config: Config):
+        self.path = config.state_dir / "my_answers.json"
+        self.data: dict[str, dict[str, list[str]]] = {"notes": {}, "names": {}, "payments": {}}
+        if self.path.exists():  # a damaged file stops the run: silently losing answers would be worse
+            self.data |= json.loads(self.path.read_text(encoding="utf-8"))
+
+    def learn(self, kind: str, key: str, pair: Pair) -> None:
+        self.data[kind][key if kind == "payments" else _key(key)] = list(pair)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def match(self, row: pd.Series) -> tuple[Pair, str] | None:
+        """(category, who decided). The single payment first, then its note, then the name."""
+        if hit := self.data["payments"].get(row["tx_id"]):
+            return (hit[0], hit[1]), "you"
+        if note := own_note(row):
+            # the longest learned note wins: "maid gift" before "maid"
+            for known in sorted(self.data["notes"], key=len, reverse=True):
+                if re.search(rf"(?<!\w){re.escape(known)}(?!\w)", note):
+                    main, sub = self.data["notes"][known]
+                    return (main, sub), "note"
+            if built_in := rules.from_note(note):
+                return built_in, "note"
+            return None  # an unknown word: ask, rather than let the name decide
+        if hit := self.data["names"].get(_key(row["Payee"])):
+            return (hit[0], hit[1]), "you"
+        return None
+
+    def categories(self) -> list[Pair]:
+        """The fixed table plus every category the owner created."""
+        table = [(m, s) for m, subs in CATEGORIES.items() for s in subs]
+        own = {(v[0], v[1]) for kind in self.data.values() for v in kind.values()}
+        return table + sorted(own - set(table))
+
+
+def parse_choice(text: str, categories: list[Pair]) -> Pair | None:
+    """A category by number, by its name, or a new one written as "Household > Maid"."""
+    text = text.strip()
+    if text.isdigit():
+        return categories[int(text) - 1] if 1 <= int(text) <= len(categories) else None
+    if ">" in text:
+        main, sub = (" ".join(p.split()) for p in text.split(">", 1))
+        if not main or not sub:
+            return None
+        same = [c for c in categories if (c[0].lower(), c[1].lower()) == (main.lower(), sub.lower())]
+        return same[0] if same else (main, sub)
+    named = [c for c in categories if c[1].lower() == text.lower()]
+    return named[0] if len(named) == 1 else None
+
+
+def questions(df: pd.DataFrame) -> Iterator[tuple[str, str, pd.DataFrame]]:
+    """Open payments, one question per unknown note or name: (kind, note or name, its payments)."""
+    todo = df[df["needs_manual_input"]].copy()
+    if todo.empty:
+        return
+    todo["_note"] = todo.apply(own_note, axis=1)
+    for note, group in todo[todo["_note"] != ""].groupby("_note"):
+        yield "notes", str(note), group
+    for name, group in todo[todo["_note"] == ""].groupby(todo["Payee"].map(_key)):
+        yield "names", str(name), group
+
+
+def ask_owner(
+    df: pd.DataFrame, answers: Answers, symbol: str, ask: Callable[[str], str], say: Callable[[str], None]
+) -> int:
+    """Ask about every open note and name. Returns how many were answered; "q" stops early."""
+    done = 0
+    for kind, key, group in questions(df):
+        say(f"\n{'Note' if kind == 'notes' else 'Name'}: {key}")
+        for r in group.head(5).to_dict("records"):
+            say(f"  {r['Booking Date']}  {float(r['Amount (€)']):>10,.2f} {symbol}  {r['Payee']}")
+        if len(group) > 5:
+            say(f"  ... and {len(group) - 5} more")
+        while True:
+            text = ask(
+                "Category (number, name, or new: Household > Maid; Enter = later, ? = list, q = stop): "
+            )
+            if text.strip().lower() == "q":
+                return done
+            if not text.strip():
+                break
+            categories = answers.categories()
+            if text.strip() == "?":
+                for i, (main, sub) in enumerate(categories, 1):
+                    say(f"  {i:>3} {main} > {sub}")
+                continue
+            pair = parse_choice(text, categories)
+            if pair is None:
+                say("  Not known. Type ? for the list, or create it like this: Household > Maid")
+                continue
+            if kind == "notes" or ask("Always this category for this name? (y/n): ").strip().lower() == "y":
+                answers.learn(kind, key, pair)
+            else:
+                for tx_id in group["tx_id"]:
+                    answers.learn("payments", str(tx_id), pair)
+            done += 1
+            break
+    return done
+
+
+def month_totals(df: pd.DataFrame, month: str) -> tuple[pd.Series, float]:
+    """Spending per category in one month (refunds reduce it), and what is spent without a category yet."""
+    rows = df[(df["Month"] == month) & ~df["Excluded from Disposable Income"]]
+    still_open = rows[rows["needs_manual_input"] & (rows["Amount (€)"] < 0)]["Amount (€)"].sum()
+    known = rows[~rows["needs_manual_input"] & (rows["Main Category"] != "Income")]
+    totals = -known.groupby(known["Main Category"] + " > " + known["Subcategory"])["Amount (€)"].sum()
+    return totals.sort_values(ascending=False), -float(still_open)

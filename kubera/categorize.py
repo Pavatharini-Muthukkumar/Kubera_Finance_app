@@ -12,6 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 from kubera import rules
+from kubera.answers import Answers
 from kubera.config import Config
 from kubera.schema import CATEGORIES, PRIVATE_TYPES, is_valid_category
 from kubera.transform import mark_excluded
@@ -210,6 +211,7 @@ def categorize(
     """Fill Main Category / Subcategory for every row the own-account rule left empty.
 
     Hybrid, and every row records which path decided it (``Categorised By``):
+      0. you / note -- what the owner answered before, and the owner's note on a UPI payment
       1. rule   -- a short list of unmistakable merchants (kubera/rules.py)
       2. gemini -- everything else; each distinct text is asked once, in
                    batches, and remembered in the cache so a re-run is free
@@ -224,6 +226,12 @@ def categorize(
 
     def open_rows() -> pd.Index:
         return df.index[df["Main Category"].fillna("") == ""]
+
+    owner = Answers(config)
+    for idx in open_rows():  # what the owner wrote on the payment outranks every rule
+        taught = owner.match(df.loc[idx])
+        if taught:
+            df.loc[idx, ["Main Category", "Subcategory", "Categorised By"]] = [*taught[0], taught[1]]
 
     for idx in open_rows():
         hit = rules.match(str(df.at[idx, "text"]), str(df.at[idx, "Currency"]))

@@ -72,6 +72,26 @@ RULES_INR: list[tuple[str, str, str]] = [
 ]
 
 
+# Words the owner types as the note of a UPI payment ("cab", "dinner with Ravi"). A cab driver or a
+# small shop is paid under a person's name that is new each time, so only the note can tell.
+NOTES: list[tuple[str, str, str]] = [
+    (r"\b(cab|taxi|auto(?!\s*pay)|rickshaw|uber|ola|rapido)\b", "Mobility", "Taxi"),
+    (r"\b(bus|train|metro)\b", "Mobility", "Public Transport"),
+    (r"\b(restaurant|food|breakfast|lunch|dinner)\b", "Dining Out", "Restaurant"),
+    (r"\b(cafe|coffee|tea|chai|snacks?)\b", "Dining Out", "Cafe"),
+    (r"\b(grocery|groceries|vegetables?|veggies|fruits?|milk)\b", "Groceries", "Supermarket"),
+    (r"\b(medicines?|pharmacy)\b", "Health", "Pharmacy"),
+    (r"\b(doctor|hospital)\b", "Health", "Doctor"),
+    (r"\b(petrol|diesel|fuel)\b", "Car", "Fuel"),
+    (r"\b(parking)\b", "Car", "Parking"),
+    (r"\b(rent)\b", "Housing", "Rent"),
+    (r"\b(movie|cinema)\b", "Leisure", "Cinema"),
+    (r"\b(clothes|dress|saree)\b", "Shopping", "Clothing"),
+    (r"\b(haircut|salon|parlour)\b", "Lifestyle", "Hairdresser"),
+    (r"\b(recharge)\b", "Lifestyle", "Mobile"),
+]
+
+
 def _compile(table: list[tuple[str, str, str]]) -> list[tuple[re.Pattern[str], str, str]]:
     assert all(is_valid_category(m, s) for _, m, s in table), "rule outside the category table"
     return [(re.compile(p, re.I), m, s) for p, m, s in table]
@@ -79,6 +99,13 @@ def _compile(table: list[tuple[str, str, str]]) -> list[tuple[re.Pattern[str], s
 
 _COMPILED = _compile(RULES)
 _COMPILED_INR = _compile(RULES_INR)
+_COMPILED_NOTES = _compile(NOTES)
+
+
+def from_note(note: str) -> tuple[str, str] | None:
+    """Category from the owner's own payment note; with several known words the first one counts."""
+    hits = [(m.start(), main, sub) for p, main, sub in _COMPILED_NOTES if (m := p.search(note or ""))]
+    return min(hits)[1:] if hits else None
 
 
 def match(text: str, currency: str = "EUR") -> tuple[str, str] | None:

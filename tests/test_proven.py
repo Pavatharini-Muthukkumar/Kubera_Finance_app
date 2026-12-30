@@ -203,3 +203,54 @@ def test_command_line_writes_rupees_to_their_own_files(
     assert "Amount (₹)" in rupees and "Amount (€)" not in rupees
     assert Path("out/accounts_inr.csv").exists()
     assert "rupee transactions, kept apart" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("note", "category"),
+    [
+        ("cab", ("Mobility", "Taxi")),
+        ("Cab to airport", ("Mobility", "Taxi")),
+        ("RESTAURANT", ("Dining Out", "Restaurant")),
+        ("dinner then cab", ("Dining Out", "Restaurant")),  # the first known word counts
+        ("vegetables", ("Groceries", "Supermarket")),
+        ("UPI", None),  # what the statement prints when there is no note
+        ("UPIIntent", None),
+        ("Pay via Razorpay", None),
+        ("auto pay", None),  # a standing payment, not an auto rickshaw
+        ("cabinet", None),
+        ("", None),
+    ],
+)
+def test_category_from_the_owners_note(note: str, category: tuple[str, str] | None) -> None:
+    assert rules.from_note(note) == category
+
+
+def test_note_decides_upi_spending_and_outranks_the_shop_rule(config: Config) -> None:
+    base = {"Booking Date": "2026-11-05", "Currency": "INR", "Transaction Type": "UPI"}
+    rows: list[dict[str, object]] = [
+        {**base, "Amount (€)": -180.0, "Payee": "DRIVER ONE", "Purpose": "cab"},
+        {**base, "Amount (€)": -220.0, "Payee": "DRIVER TWO", "Purpose": "cab home"},
+        {**base, "Amount (€)": -90.0, "Payee": "ZEPTO", "Purpose": "medicine"},
+        {**base, "Amount (€)": 500.0, "Payee": "FRIEND", "Purpose": "dinner"},  # money in: not spending
+        {**base, "Amount (€)": -50.0, "Payee": "STRANGER", "Purpose": "UPI"},
+    ]
+    out = categorize(harmonize([to_frame(rows, iban="H", account_name="H", source="a")], config), config)
+    assert out[out["Subcategory"] == "Taxi"]["Amount (€)"].sum() == -400.0
+    assert out.set_index("Payee")["Categorised By"].to_dict() == {
+        "DRIVER ONE": "note",
+        "DRIVER TWO": "note",
+        "ZEPTO": "note",
+        "FRIEND": "",
+        "STRANGER": "",
+    }
+
+
+def test_note_in_an_hdfc_narration_is_read() -> None:
+    from kubera.parsers.upi import split_hdfc_upi
+
+    text = (
+        "UPI-DRIVER ONE-**river@okaxis-UTIB0000001-123456789012-cab to office"
+        " Value Dt 05/11/2026 Ref 123456789012"
+    )
+    fields = split_hdfc_upi(text)
+    assert fields is not None and rules.from_note(fields.remark) == ("Mobility", "Taxi")
