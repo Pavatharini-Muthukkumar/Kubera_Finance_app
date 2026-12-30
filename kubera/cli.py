@@ -100,7 +100,9 @@ def main(argv: list[str] | None = None) -> int:
     a.set_defaults(func=_audit)
 
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s %(message)s")
+    logging.basicConfig(
+        level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s %(message)s"
+    )
     return args.func(args)
 
 

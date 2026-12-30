@@ -48,8 +48,13 @@ def detect_bank(path: str | Path, first_lines: list[str] | None = None) -> str |
             return dkb.BANK
         if "deutsche bank" in header:
             return deutsche_bank.BANK
-        for key, bank in (("n26", n26.BANK), ("dkb", dkb.BANK), ("kontoauszug", dkb.BANK),
-                          ("deutsche", deutsche_bank.BANK), ("account_statement", deutsche_bank.BANK)):
+        for key, bank in (
+            ("n26", n26.BANK),
+            ("dkb", dkb.BANK),
+            ("kontoauszug", dkb.BANK),
+            ("deutsche", deutsche_bank.BANK),
+            ("account_statement", deutsche_bank.BANK),
+        ):
             if key in name:
                 return bank
         if name.startswith("db"):

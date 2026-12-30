@@ -20,7 +20,7 @@ def _payee(block_text: str) -> str:
     m = EU_AMOUNT.search(block_text)
     if not m:
         return ""
-    words = block_text[m.end():].split()
+    words = block_text[m.end() :].split()
     out = []
     for w in words:
         if w.startswith(_STOP_WORDS) or re.match(r"\d{5,}", w):
@@ -64,14 +64,18 @@ def parse_lines(lines: list[str], source: str, config: Config) -> ExtractResult:
             continue  # a dated line that is not a booking (e.g. the balance line)
         text = " ".join([first[10:].strip(), *(ln.strip() for ln in block[1:])]).strip()
         ibans = find_ibans(text, exclude=iban)
-        rows.append({
-            "Booking Date": datetime.strptime(_DATE.match(first).group(1), "%d.%m.%Y").strftime("%Y-%m-%d"),
-            "Amount (€)": parse_amount(amounts[-1]),
-            "Payee": _payee(text),
-            "IBAN": ibans[-1] if ibans else "",
-            "Purpose": text,
-            "Transaction Type": transaction_type(text),
-        })
+        rows.append(
+            {
+                "Booking Date": datetime.strptime(_DATE.match(first).group(1), "%d.%m.%Y").strftime(
+                    "%Y-%m-%d"
+                ),
+                "Amount (€)": parse_amount(amounts[-1]),
+                "Payee": _payee(text),
+                "IBAN": ibans[-1] if ibans else "",
+                "Purpose": text,
+                "Transaction Type": transaction_type(text),
+            }
+        )
 
     df = to_frame(rows, iban=iban, account_name=config.account_name(iban, BANK), source=source)
     if balance is not None and len(df):

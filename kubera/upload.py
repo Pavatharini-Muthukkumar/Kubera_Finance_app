@@ -14,6 +14,7 @@ CHUNK = 500
 
 def _records(df: pd.DataFrame) -> list[dict]:
     """JSON-safe dicts: NaN/NaT -> None, numpy scalars -> Python."""
+
     def clean(v):
         if v is None or v is pd.NA or v is pd.NaT or (isinstance(v, float) and math.isnan(v)):
             return None

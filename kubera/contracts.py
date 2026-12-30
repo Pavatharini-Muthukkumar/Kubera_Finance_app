@@ -14,8 +14,8 @@ FREQUENCIES = {
     "Yearly": (365, 20),
 }
 MIN_OCCURRENCES = 3
-MIN_REGULAR_SHARE = 0.75   # share of gaps that must sit inside the band
-MAX_AMOUNT_SPREAD = 0.25   # amounts may vary by 25% around the median (e.g. electricity)
+MIN_REGULAR_SHARE = 0.75  # share of gaps that must sit inside the band
+MAX_AMOUNT_SPREAD = 0.25  # amounts may vary by 25% around the median (e.g. electricity)
 
 
 def _frequency(days: list[float]) -> str:
@@ -53,11 +53,13 @@ def detect_contracts(df: pd.DataFrame) -> pd.DataFrame:
     df["Contract ID"] = ""
     dates = pd.to_datetime(df["Booking Date"], errors="coerce")
     counterparty = df["IBAN"].where(df["IBAN"] != "", df["Payee"].str.lower().str.strip())
-    keys = pd.DataFrame({
-        "account": df["Reference Account"],
-        "party": counterparty,
-        "sign": df["Amount (€)"] > 0,
-    })
+    keys = pd.DataFrame(
+        {
+            "account": df["Reference Account"],
+            "party": counterparty,
+            "sign": df["Amount (€)"] > 0,
+        }
+    )
     for key, group in df.groupby([keys["account"], keys["party"], keys["sign"]]):
         if len(group) < MIN_OCCURRENCES or not key[1]:
             continue

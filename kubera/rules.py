@@ -39,7 +39,11 @@ RULES: list[tuple[str, str, str]] = [
     (r"\b(steam|playstation|nintendo|xbox)\b", "Leisure", "Games"),
     (r"\b(mcfit|fitx|urban sports|gym)\b", "Lifestyle", "Gym Membership"),
     (r"\b(friseur|hairdresser|barber)\b", "Lifestyle", "Hairdresser"),
-    (r"\b(deutsche bahn|db vertrieb|bahn\.de|mvg|bvg|vgn|hvv|deutschlandticket)\b", "Mobility", "Public Transport"),
+    (
+        r"\b(deutsche bahn|db vertrieb|bahn\.de|mvg|bvg|vgn|hvv|deutschlandticket)\b",
+        "Mobility",
+        "Public Transport",
+    ),
     (r"\b(flixbus|uber|bolt|freenow|free now|taxi)\b", "Mobility", "Taxi"),
     (r"\b(tier|lime|voi|share now|miles)\b", "Mobility", "Shared Mobility"),
     (r"\b(gehalt|lohn|salary)\b", "Income", "Salary"),

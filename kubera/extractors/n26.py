@@ -51,14 +51,16 @@ def parse_lines(lines: list[str], source: str, config: Config) -> ExtractResult:
                 counterparty = compact(m2.group(1))
             else:
                 purpose.append(nxt.strip())
-        rows.append({
-            "Booking Date": datetime.strptime(date, "%d.%m.%Y").strftime("%Y-%m-%d"),
-            "Amount (€)": parse_amount(amount),
-            "Payee": payee.strip(),
-            "IBAN": "" if counterparty == iban else counterparty,
-            "Purpose": " ".join(p for p in purpose if p),
-            "Transaction Type": transaction_type(" ".join([payee, *purpose])),
-        })
+        rows.append(
+            {
+                "Booking Date": datetime.strptime(date, "%d.%m.%Y").strftime("%Y-%m-%d"),
+                "Amount (€)": parse_amount(amount),
+                "Payee": payee.strip(),
+                "IBAN": "" if counterparty == iban else counterparty,
+                "Purpose": " ".join(p for p in purpose if p),
+                "Transaction Type": transaction_type(" ".join([payee, *purpose])),
+            }
+        )
 
     balance = None
     for line in lines:

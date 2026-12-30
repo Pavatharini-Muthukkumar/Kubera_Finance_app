@@ -45,14 +45,16 @@ def add_fingerprints(df: pd.DataFrame) -> pd.DataFrame:
     """
     base = df.apply(
         lambda r: hashlib.sha1(
-            "|".join([
-                _norm(r["Reference Account"]),
-                str(r["Booking Date"])[:10],
-                f"{float(r['Amount (€)']):.2f}",
-                _norm(r["IBAN"]),
-                _norm(r["Payee"]),
-                _norm(r["Purpose"])[:80],
-            ]).encode()
+            "|".join(
+                [
+                    _norm(r["Reference Account"]),
+                    str(r["Booking Date"])[:10],
+                    f"{float(r['Amount (€)']):.2f}",
+                    _norm(r["IBAN"]),
+                    _norm(r["Payee"]),
+                    _norm(r["Purpose"])[:80],
+                ]
+            ).encode()
         ).hexdigest()[:16],
         axis=1,
     )
@@ -95,7 +97,9 @@ def harmonize(frames: list[pd.DataFrame], config: Config) -> pd.DataFrame:
     for col in COLUMNS:
         if col not in df.columns:
             df[col] = False if col in BOOL_COLUMNS else ""
-    return apply_self_transfers(df[COLUMNS].sort_values(["Booking Date", "tx_id"]).reset_index(drop=True), config)
+    return apply_self_transfers(
+        df[COLUMNS].sort_values(["Booking Date", "tx_id"]).reset_index(drop=True), config
+    )
 
 
 def apply_self_transfers(df: pd.DataFrame, config: Config) -> pd.DataFrame:
@@ -109,7 +113,11 @@ def apply_self_transfers(df: pd.DataFrame, config: Config) -> pd.DataFrame:
     is_self = df["IBAN"].isin(own)
     if owner is not None:
         is_self |= df["Payee"].str.contains(owner, na=False)
-    df.loc[is_self, ["Main Category", "Subcategory", "Categorised By"]] = ["Banking", "Self Transfer", "own-account rule"]
+    df.loc[is_self, ["Main Category", "Subcategory", "Categorised By"]] = [
+        "Banking",
+        "Self Transfer",
+        "own-account rule",
+    ]
     df.loc[is_self, "Internal Transfer"] = True
     return mark_excluded(df)
 

@@ -24,6 +24,7 @@ def tx(date, amount, payee, iban="", purpose=""):
 
 # ---- de-duplication -------------------------------------------------------
 
+
 def test_overlapping_statements_are_not_double_counted(config):
     a = frame([tx("2025-05-01", -9.99, "Spotify"), tx("2025-05-03", -40.00, "REWE")], "april.pdf")
     b = frame([tx("2025-05-03", -40.00, "REWE"), tx("2025-05-20", -12.00, "dm")], "may.pdf")
@@ -41,7 +42,12 @@ def test_identical_purchases_in_one_statement_are_both_kept(config):
 def test_derived_fields(config):
     df = harmonize([frame([tx("2025-01-02", -10.0, "REWE"), tx("2025-12-29", 2500.0, "ACME GmbH")])], config)
     first, last = df.iloc[0], df.iloc[1]
-    assert (first["Month"], first["Quarter"], first["Week"], first["Year"]) == ("2025-01", "2025-Q1", "2025-01", 2025)
+    assert (first["Month"], first["Quarter"], first["Week"], first["Year"]) == (
+        "2025-01",
+        "2025-Q1",
+        "2025-01",
+        2025,
+    )
     assert last["Week"] == "2026-01"  # ISO week of 29 Dec 2025 belongs to 2026
     assert (first["Analyzed Amount"], last["Analyzed Amount"]) == ("Expenses", "Income")
     assert last["payer"] == "ACME GmbH"
@@ -49,12 +55,20 @@ def test_derived_fields(config):
 
 # ---- self transfers -------------------------------------------------------
 
+
 def test_self_transfers_by_iban_and_by_name_are_excluded(config):
-    df = harmonize([frame([
-        tx("2025-05-01", -500.0, "Savings", iban="DE02120300000000202051"),
-        tx("2025-05-02", 200.0, "DOE, JANE"),
-        tx("2025-05-03", -40.0, "REWE"),
-    ])], config)
+    df = harmonize(
+        [
+            frame(
+                [
+                    tx("2025-05-01", -500.0, "Savings", iban="DE02120300000000202051"),
+                    tx("2025-05-02", 200.0, "DOE, JANE"),
+                    tx("2025-05-03", -40.0, "REWE"),
+                ]
+            )
+        ],
+        config,
+    )
     by_payee = df.set_index("Payee")
     for payee in ("Savings", "DOE, JANE"):
         assert by_payee.loc[payee, "Subcategory"] == "Self Transfer"
@@ -65,32 +79,45 @@ def test_self_transfers_by_iban_and_by_name_are_excluded(config):
 
 # ---- categorisation -------------------------------------------------------
 
+
 def _fake_gemini(answers, prompts):
     """A stand-in for Gemini that answers from a dict and records each prompt."""
+
     def generate(prompt):
         prompts.append(prompt)
         body = prompt.split("Transactions (id: text):\n")[1].split("\n\n")[0]
         items = [line.split(": ", 1) for line in body.splitlines()]
-        return json.dumps([
-            {"id": int(i), "main_category": answers[t][0], "subcategory": answers[t][1]} for i, t in items
-        ])
+        return json.dumps(
+            [{"id": int(i), "main_category": answers[t][0], "subcategory": answers[t][1]} for i, t in items]
+        )
+
     return generate
 
 
 def test_hybrid_rules_first_then_gemini_and_every_row_says_who_decided(config):
-    df = harmonize([frame([
-        tx("2025-05-01", -40.0, "REWE Markt"),               # rule
-        tx("2025-05-02", -9.99, "Spotify AB"),                # rule
-        tx("2025-05-03", -35.0, "Fahrradladen Meier"),        # Gemini
-        tx("2025-05-04", -35.0, "Fahrradladen Meier"),        # same text: asked once
-        tx("2025-05-05", -15.0, "Mystery Shop"),              # Gemini answers outside the table
-        tx("2025-05-06", -500.0, "Savings", iban="DE02120300000000202051"),  # own account
-    ])], config)
+    df = harmonize(
+        [
+            frame(
+                [
+                    tx("2025-05-01", -40.0, "REWE Markt"),  # rule
+                    tx("2025-05-02", -9.99, "Spotify AB"),  # rule
+                    tx("2025-05-03", -35.0, "Fahrradladen Meier"),  # Gemini
+                    tx("2025-05-04", -35.0, "Fahrradladen Meier"),  # same text: asked once
+                    tx("2025-05-05", -15.0, "Mystery Shop"),  # Gemini answers outside the table
+                    tx("2025-05-06", -500.0, "Savings", iban="DE02120300000000202051"),  # own account
+                ]
+            )
+        ],
+        config,
+    )
     prompts = []
-    fake = _fake_gemini({
-        "Fahrradladen Meier": ("Mobility", "Bicycle"),
-        "Mystery Shop": ("Shopping", "Spaceships"),
-    }, prompts)
+    fake = _fake_gemini(
+        {
+            "Fahrradladen Meier": ("Mobility", "Bicycle"),
+            "Mystery Shop": ("Shopping", "Spaceships"),
+        },
+        prompts,
+    )
 
     out = categorize(df, config, fake)
     by = out.drop_duplicates("Payee").set_index("Payee")
@@ -103,8 +130,8 @@ def test_hybrid_rules_first_then_gemini_and_every_row_says_who_decided(config):
     }
     assert by.loc["REWE Markt", "Subcategory"] == "Supermarket"
     assert by.loc["Fahrradladen Meier", "Subcategory"] == "Bicycle"
-    assert by.loc["Mystery Shop", "needs_manual_input"]           # invented pair rejected
-    assert len(prompts) == 1                                       # one batch
+    assert by.loc["Mystery Shop", "needs_manual_input"]  # invented pair rejected
+    assert len(prompts) == 1  # one batch
     assert out.attrs["gemini_rejected"] == ["Mystery Shop: Shopping -> Spaceships"]  # reported, not silent
     assert "REWE" not in prompts[0] and "Spotify" not in prompts[0]  # rules never reach Gemini
 
@@ -140,7 +167,9 @@ def test_gemini_failure_reaches_the_run_warnings(config, tmp_path, monkeypatch):
 
     inbox = tmp_path / "in"
     inbox.mkdir()
-    (inbox / "barclays_demo.xlsx").write_bytes((Path(__file__).parents[1] / "examples/barclays_demo.xlsx").read_bytes())
+    (inbox / "barclays_demo.xlsx").write_bytes(
+        (Path(__file__).parents[1] / "examples/barclays_demo.xlsx").read_bytes()
+    )
     result = run(inbox, config, broken)
     assert any("API key not valid" in w for w in result.warnings)
 
@@ -155,14 +184,27 @@ def test_wrapped_json_answer_is_accepted(config):
 def test_rule_agreement_reports_where_rules_and_gemini_differ(config):
     from kubera.categorize import rule_agreement
 
-    df = categorize(harmonize([frame([
-        tx("2025-05-01", -40.0, "REWE Markt"),
-        tx("2025-05-02", -9.99, "Spotify AB"),
-    ])], config), config)
-    fake = _fake_gemini({
-        "REWE Markt": ("Groceries", "Supermarket"),
-        "Spotify AB": ("Leisure", "Games"),           # disagrees with the rule
-    }, [])
+    df = categorize(
+        harmonize(
+            [
+                frame(
+                    [
+                        tx("2025-05-01", -40.0, "REWE Markt"),
+                        tx("2025-05-02", -9.99, "Spotify AB"),
+                    ]
+                )
+            ],
+            config,
+        ),
+        config,
+    )
+    fake = _fake_gemini(
+        {
+            "REWE Markt": ("Groceries", "Supermarket"),
+            "Spotify AB": ("Leisure", "Games"),  # disagrees with the rule
+        },
+        [],
+    )
     report = rule_agreement(df, config, fake).set_index("text")
     assert report["agree"].to_dict() == {"REWE Markt": True, "Spotify AB": False}
     assert report.loc["Spotify AB", "gemini"] == "Leisure → Games"
@@ -180,15 +222,18 @@ def test_every_rule_points_at_an_allowed_category():
 
 # ---- contracts ------------------------------------------------------------
 
+
 def test_monthly_contract_with_one_late_payment():
     dates = ["2025-01-01", "2025-02-01", "2025-03-09", "2025-04-01", "2025-05-01"]
-    df = pd.DataFrame({
-        "Booking Date": dates + ["2025-01-05", "2025-03-17", "2025-03-18"],
-        "Reference Account": OWN,
-        "IBAN": ["DE12500105170000000001"] * 5 + [""] * 3,
-        "Payee": ["Spotify"] * 5 + ["REWE"] * 3,
-        "Amount (€)": [-9.99] * 5 + [-40.0, -12.0, -77.0],
-    })
+    df = pd.DataFrame(
+        {
+            "Booking Date": dates + ["2025-01-05", "2025-03-17", "2025-03-18"],
+            "Reference Account": OWN,
+            "IBAN": ["DE12500105170000000001"] * 5 + [""] * 3,
+            "Payee": ["Spotify"] * 5 + ["REWE"] * 3,
+            "Amount (€)": [-9.99] * 5 + [-40.0, -12.0, -77.0],
+        }
+    )
     out = detect_contracts(df)
     assert out["Contract"].tolist() == [True] * 5 + [False] * 3
     assert set(out.loc[out["Contract"], "Contract Frequency"]) == {"Monthly"}
@@ -196,6 +241,7 @@ def test_monthly_contract_with_one_late_payment():
 
 
 # ---- upload ---------------------------------------------------------------
+
 
 class FakeTable:
     def __init__(self, log, name):
@@ -225,24 +271,29 @@ def test_upload_upserts_json_safe_rows_after_csv_round_trip(config, tmp_path):
     back = typed(pd.read_csv(path, keep_default_na=False))
     assert back["needs_manual_input"].dtype == bool
     sb = FakeSupabase()
-    accounts = pd.DataFrame([{"iban": OWN, "name": "Main", "bank": "DKB", "balance": 10.5, "balance_date": "2025-05-31"}])
+    accounts = pd.DataFrame(
+        [{"iban": OWN, "name": "Main", "bank": "DKB", "balance": 10.5, "balance_date": "2025-05-31"}]
+    )
     upload(back, accounts, sb)
     assert sb.log == [("transactions", 2, "tx_id"), ("accounts", 1, "iban")]
 
 
 # ---- end to end -----------------------------------------------------------
 
+
 def test_run_on_a_barclays_export(config, tmp_path):
     inbox = tmp_path / "transactions"
     inbox.mkdir()
-    pd.DataFrame([
-        ["IBAN", "DE75512108001245126199"],
-        ["Kontoname", "Barclays Visa"],
-        ["Saldo", "-120,50"],
-        ["Referenznummer", "Buchungsdatum", "Beschreibung", "Betrag"],
-        ["R1", "10.06.2025", "AMAZON EU", "-49,99 €"],
-        ["R2", "12.06.2025", "NETFLIX.COM", "-13,99 €"],
-    ]).to_excel(inbox / "barclays_june.xlsx", header=False, index=False)
+    pd.DataFrame(
+        [
+            ["IBAN", "DE75512108001245126199"],
+            ["Kontoname", "Barclays Visa"],
+            ["Saldo", "-120,50"],
+            ["Referenznummer", "Buchungsdatum", "Beschreibung", "Betrag"],
+            ["R1", "10.06.2025", "AMAZON EU", "-49,99 €"],
+            ["R2", "12.06.2025", "NETFLIX.COM", "-13,99 €"],
+        ]
+    ).to_excel(inbox / "barclays_june.xlsx", header=False, index=False)
     (inbox / "notes.txt").write_text("ignored")
 
     result = run(inbox, config, generate=None)
@@ -260,22 +311,27 @@ def test_contract_frequencies_are_not_confused():
     assert _frequency([0, 91, 182, 273]) == "Quarterly"
     assert _frequency([0, 365, 730]) == "Yearly"
     assert _frequency([0, 31, 59, 90, 120, 151]) == "Monthly"  # real calendar months
-    assert _frequency([0, 3, 40, 41, 100]) == ""                # irregular shopping
+    assert _frequency([0, 3, 40, 41, 100]) == ""  # irregular shopping
 
 
 def test_grid_distance_wraps_around_the_cycle():
     from kubera.contracts import _off_grid
 
-    assert not _off_grid(29.0, 1.0, 30.4, 5)   # 2.4 days apart across the month end
-    assert _off_grid(16.0, 1.0, 30.4, 5)       # mid-cycle: 15 days off
-    assert not _off_grid(1.0, 1.0, 30.4, 0)    # on the grid exactly
+    assert not _off_grid(29.0, 1.0, 30.4, 5)  # 2.4 days apart across the month end
+    assert _off_grid(16.0, 1.0, 30.4, 5)  # mid-cycle: 15 days off
+    assert not _off_grid(1.0, 1.0, 30.4, 0)  # on the grid exactly
 
 
 def test_source_file_is_a_name_not_a_local_path(config, tmp_path):
     inbox = tmp_path / "transactions"
     inbox.mkdir()
-    pd.DataFrame([["IBAN", "DE75512108001245126199"], ["Referenznummer", "Buchungsdatum", "Beschreibung", "Betrag"],
-                  ["R1", "10.06.2025", "AMAZON EU", "-49,99"]]).to_excel(inbox / "b.xlsx", header=False, index=False)
+    pd.DataFrame(
+        [
+            ["IBAN", "DE75512108001245126199"],
+            ["Referenznummer", "Buchungsdatum", "Beschreibung", "Betrag"],
+            ["R1", "10.06.2025", "AMAZON EU", "-49,99"],
+        ]
+    ).to_excel(inbox / "b.xlsx", header=False, index=False)
     assert run(inbox, config).transactions["Source File"].tolist() == ["b.xlsx"]
 
 
@@ -291,9 +347,13 @@ def test_overloaded_model_falls_back_to_the_next_at_once(monkeypatch):
         def generate_content(self, model, contents, config):
             asked.append(model)
             if model == "busy":
-                raise errors.ServerError(503, {"error": {"code": 503, "message": "high demand", "status": "UNAVAILABLE"}})
+                raise errors.ServerError(
+                    503, {"error": {"code": 503, "message": "high demand", "status": "UNAVAILABLE"}}
+                )
             if config.thinking_config is not None:
-                raise errors.ClientError(400, {"error": {"code": 400, "message": "thinking is not supported"}})
+                raise errors.ClientError(
+                    400, {"error": {"code": 400, "message": "thinking is not supported"}}
+                )
             return type("R", (), {"text": "[]"})()
 
     monkeypatch.setattr(genai, "Client", lambda **kw: type("C", (), {"models": Models()})())

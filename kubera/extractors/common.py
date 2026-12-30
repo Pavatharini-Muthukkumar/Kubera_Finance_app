@@ -63,7 +63,5 @@ def to_frame(rows: list[dict], *, iban: str, account_name: str, source: str) -> 
     df["Currency"] = df["Currency"].fillna("EUR")
     df["Source File"] = source
     if "Transaction Type" in df:
-        df["Transaction Type"] = df["Transaction Type"].fillna(
-            df["Purpose"].fillna("").map(transaction_type)
-        )
+        df["Transaction Type"] = df["Transaction Type"].fillna(df["Purpose"].fillna("").map(transaction_type))
     return df[EXTRACTED_COLUMNS]

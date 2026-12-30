@@ -44,7 +44,9 @@ def parse_sheet(raw: pd.DataFrame, source: str, config: Config) -> ExtractResult
             "Payee": desc,
             "IBAN": "",  # card bookings have no counterparty IBAN
             "Purpose": desc,
-            "Transaction Type": "Card Payment" if transaction_type(desc) == "Other" else transaction_type(desc),
+            "Transaction Type": "Card Payment"
+            if transaction_type(desc) == "Other"
+            else transaction_type(desc),
         }
         for d, a, desc in zip(dates, table["Betrag"], descriptions)
         if parse_amount(a) is not None

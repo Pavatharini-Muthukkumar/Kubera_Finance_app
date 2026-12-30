@@ -56,9 +56,14 @@ def gemini_generator(model: str, timeout_s: int = 25, deadline_s: int = 60) -> G
     from google.genai import errors, types
 
     models = [m.strip() for m in model.split(",") if m.strip()]
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options=types.HttpOptions(timeout=timeout_s * 1000))
+    client = genai.Client(
+        api_key=os.environ["GEMINI_API_KEY"], http_options=types.HttpOptions(timeout=timeout_s * 1000)
+    )
+
     def config(thinking: types.ThinkingConfig | None) -> types.GenerateContentConfig:
-        return types.GenerateContentConfig(response_mime_type="application/json", temperature=0, thinking_config=thinking)
+        return types.GenerateContentConfig(
+            response_mime_type="application/json", temperature=0, thinking_config=thinking
+        )
 
     # picking a label needs no reasoning: thinking off; models that refuse "off" get the
     # lowest level they accept, and a model that rejects both gets its default
@@ -149,7 +154,9 @@ def _ask(
                 if not 0 <= i < len(texts):
                     continue
                 if main and not is_valid_category(main, sub):
-                    log.warning("Gemini answered %r -> %r for %r: not in the category table", main, sub, texts[i])
+                    log.warning(
+                        "Gemini answered %r -> %r for %r: not in the category table", main, sub, texts[i]
+                    )
                     if rejected is not None:
                         rejected.append(f"{texts[i]}: {main} -> {sub}")
                     main, sub = "", ""
@@ -160,7 +167,7 @@ def _ask(
         except Exception as e:  # malformed JSON, flaky network
             if attempt == retries - 1:
                 raise
-            wait = 2 ** attempt * 2
+            wait = 2**attempt * 2
             log.warning("Gemini batch failed (%s); retry %d/%d in %ds", e, attempt + 1, retries, wait)
             time.sleep(wait)
     return {}
@@ -254,10 +261,12 @@ def rule_agreement(df: pd.DataFrame, config: Config, generate: Generate) -> pd.D
     for text in texts:
         rule = rules.match(text)
         model = answers.get(text)
-        rows.append({
-            "text": text,
-            "rule": " → ".join(rule),
-            "gemini": " → ".join(model) if model and any(model) else "(no answer)",
-            "agree": model == rule,
-        })
+        rows.append(
+            {
+                "text": text,
+                "rule": " → ".join(rule),
+                "gemini": " → ".join(model) if model and any(model) else "(no answer)",
+                "agree": model == rule,
+            }
+        )
     return pd.DataFrame(rows, columns=["text", "rule", "gemini", "agree"])

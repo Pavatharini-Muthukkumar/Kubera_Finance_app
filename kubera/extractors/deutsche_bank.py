@@ -57,14 +57,16 @@ def parse_lines(lines: list[str], source: str, config: Config) -> ExtractResult:
             if found:
                 counterparty = found[0]
                 break
-        rows.append({
-            "Booking Date": booking_date,
-            "Amount (€)": parse_amount(amount_m.group(1)),
-            "Payee": payee,
-            "IBAN": counterparty,
-            "Purpose": line.strip(),
-            "Transaction Type": transaction_type(line),
-        })
+        rows.append(
+            {
+                "Booking Date": booking_date,
+                "Amount (€)": parse_amount(amount_m.group(1)),
+                "Payee": payee,
+                "IBAN": counterparty,
+                "Purpose": line.strip(),
+                "Transaction Type": transaction_type(line),
+            }
+        )
 
     df = to_frame(rows, iban=iban, account_name=config.account_name(iban, BANK), source=source)
     last_date = df["Booking Date"].replace("", None).max() if len(df) else None
