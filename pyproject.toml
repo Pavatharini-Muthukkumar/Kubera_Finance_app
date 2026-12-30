@@ -20,7 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 supabase = ["supabase>=2.0"]
-dev = ["pytest>=8", "pytest-cov>=6", "ruff>=0.6", "mypy>=1.10", "pip-audit>=2.7"]
+dev = ["pytest>=8", "pytest-cov>=6", "ruff>=0.6", "mypy>=1.10", "pandas-stubs>=2.2", "pip-audit>=2.7"]
 
 [project.scripts]
 kubera = "kubera.cli:main"
@@ -31,13 +31,11 @@ include = ["kubera*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
-# Strict checks cover the statement parsers (kubera/parsers) and the checker script.
-# The earlier pipeline modules are brought under them one by one.
+# Strict lint, format and type checks cover the whole package, the demo, scripts and tests.
+# The 90% coverage floor covers kubera/parsers; the rest of the package follows (open item B3).
 [tool.ruff]
 line-length = 110
 target-version = "py311"
-include = ["kubera/parsers/**/*.py", "scripts/**/*.py", "tests/test_common.py",
-           "tests/test_parsers_synthetic.py", "tests/test_real_statements.py", "tests/test_upi.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
@@ -45,10 +43,10 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
-packages = ["kubera.parsers"]
+packages = ["kubera"]
 
 [[tool.mypy.overrides]]
-module = ["pdfplumber", "pdfplumber.*"]
+module = ["pdfplumber", "pdfplumber.*", "supabase", "supabase.*"]
 ignore_missing_imports = true
 
 [tool.coverage.run]

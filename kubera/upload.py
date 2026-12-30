@@ -21,7 +21,7 @@ def _records(df: pd.DataFrame) -> list[dict[str, Any]]:
             return None
         return v.item() if hasattr(v, "item") else v  # numpy scalar -> Python
 
-    return [{k: clean(v) for k, v in row.items()} for row in df.astype(object).to_dict(orient="records")]
+    return [{str(k): clean(v) for k, v in row.items()} for row in df.astype(object).to_dict(orient="records")]
 
 
 def typed(tx: pd.DataFrame) -> pd.DataFrame:

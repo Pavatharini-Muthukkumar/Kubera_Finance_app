@@ -19,13 +19,14 @@ _META_KEYS = {"IBAN", "Kontoname", "Kontonummer", "Stand", "Verfügungsrahmen", 
 
 
 def parse_sheet(raw: pd.DataFrame, source: str, config: Config) -> ExtractResult:
-    meta, header_row = {}, None
-    for idx, row in raw.iterrows():
+    meta: dict[str, str] = {}
+    header_row: int | None = None
+    for pos, (_, row) in enumerate(raw.iterrows()):
         key = str(row.iloc[0]).strip()
         if key in _META_KEYS and len(row) > 1:
             meta[key] = str(row.iloc[1]).strip()
         if key == "Referenznummer":
-            header_row = idx
+            header_row = pos  # a position, as iloc below expects
             break
     if header_row is None:
         raise ValueError(f"{source}: no 'Referenznummer' header row found")

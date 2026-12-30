@@ -72,7 +72,7 @@ def _audit(args: argparse.Namespace) -> int:
     share = report["agree"].mean()
     print(f"rules and Gemini agree on {share:.0%} of {len(report)} distinct merchant texts")
     for row in report[~report["agree"]].itertuples():
-        print(f"  differ: {row.text[:50]!r}: rule {row.rule} | gemini {row.gemini}")
+        print(f"  differ: {str(row.text)[:50]!r}: rule {row.rule} | gemini {row.gemini}")
     return 0
 
 

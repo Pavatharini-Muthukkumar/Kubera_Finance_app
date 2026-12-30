@@ -221,7 +221,7 @@ def categorize(
         return df.index[df["Main Category"].fillna("") == ""]
 
     for idx in open_rows():
-        hit = rules.match(df.at[idx, "text"])
+        hit = rules.match(str(df.at[idx, "text"]))
         if hit:
             df.loc[idx, ["Main Category", "Subcategory", "Categorised By"]] = [*hit, "rule"]
 
@@ -239,7 +239,7 @@ def categorize(
         cache.save()
 
     for idx in open_rows():
-        cached = cache.get(df.at[idx, "text"] or "")
+        cached = cache.get(str(df.at[idx, "text"] or ""))
         if cached:
             source = "gemini" if any(cached) else ""  # Gemini looked and found no fitting category
             df.loc[idx, ["Main Category", "Subcategory", "Categorised By"]] = [*cached, source]

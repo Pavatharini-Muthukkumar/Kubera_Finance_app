@@ -71,5 +71,7 @@ def detect_contracts(df: pd.DataFrame) -> pd.DataFrame:
         if not freq or (amounts - amounts.median()).abs().max() > MAX_AMOUNT_SPREAD * amounts.median():
             continue
         cid = hashlib.sha1("|".join(map(str, key)).encode()).hexdigest()[:10]
-        df.loc[group.index, ["Contract", "Contract Frequency", "Contract ID"]] = [True, freq, cid]
+        df.loc[group.index, "Contract"] = True
+        df.loc[group.index, "Contract Frequency"] = freq
+        df.loc[group.index, "Contract ID"] = cid
     return df
