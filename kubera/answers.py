@@ -14,7 +14,7 @@ import pandas as pd
 
 from kubera import rules
 from kubera.config import Config
-from kubera.schema import CATEGORIES, UPI
+from kubera.schema import CATEGORIES, IMPS, UPI
 
 Pair = tuple[str, str]
 # what apps and the bank print when the payer typed nothing
@@ -28,8 +28,8 @@ def _key(text: object) -> str:
 
 
 def own_note(row: pd.Series) -> str:
-    """The note the owner typed on a UPI payment, or "" if there is none."""
-    if row["Transaction Type"] != UPI or float(row["Amount (€)"]) >= 0:
+    """The note the owner typed on a UPI or IMPS payment, or "" if there is none."""
+    if row["Transaction Type"] not in (UPI, IMPS) or float(row["Amount (€)"]) >= 0:
         return ""
     note = _key(row["Purpose"])
     return "" if _NO_NOTE.fullmatch(note) else note

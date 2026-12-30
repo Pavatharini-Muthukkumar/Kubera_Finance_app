@@ -58,6 +58,13 @@ RULES: list[tuple[str, str, str]] = [
 # Rupee accounts have their own list: German shop names such as Norma, Penny or Otto are also
 # people's names, and in India a "hotel" is often a restaurant.
 RULES_INR: list[tuple[str, str, str]] = [
+    (r"\bwtax\.pd\b", "Government", "Taxes"),  # tax the bank withholds from NRO interest
+    (r"\bint\.pd\b|\bint on sb ac\b|\binterest paid till\b", "Income", "Other Income"),  # bank interest
+    (r"\b(dr card charges|amc pins charges)\b", "Banking", "Bank Fees"),
+    # ICICI cuts shop names at 11 characters: only names that are still clear are listed
+    (r"\b(clinic|hospital|eye cen\w*)\b", "Health", "Doctor"),
+    (r"\badyar anand", "Dining Out", "Restaurant"),
+    (r"\bmetro brand", "Shopping", "Clothing"),
     (r"\b(zepto|blinkit|bigbasket|instamart|jiomart|dmart)\b", "Groceries", "Supermarket"),
     (r"\b(swiggy|zomato)\b", "Dining Out", "Delivery"),
     (r"\b(uber|olacabs|ola cabs|ani technologies|rapido)\b", "Mobility", "Taxi"),

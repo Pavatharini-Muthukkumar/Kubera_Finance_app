@@ -6,6 +6,7 @@ by asking them in turn. A statement whose figures do not add up is refused as a 
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from kubera.config import Config
@@ -13,7 +14,7 @@ from kubera.extractors.common import ExtractResult, to_frame, transaction_type
 from kubera.parsers import axis, easybank, hdfc, icici, trade_republic
 from kubera.parsers.common import AccountStatement, Booking, Line, StatementError, open_pdf, read_lines
 from kubera.passwords import AskPassword, is_locked, opens
-from kubera.schema import PRIVATE_TRANSFER, UPI
+from kubera.schema import IMPS, PRIVATE_TRANSFER, UPI
 
 _READERS = (hdfc, icici, axis, trade_republic, easybank)
 _KINDS = {"Kartentransaktion": "Card Payment", "Kreditkarte": "Card Payment", "Überweisung": PRIVATE_TRANSFER}
@@ -30,21 +31,47 @@ def recognise(lines: list[Line]) -> list[AccountStatement] | None:
     return None
 
 
-def _row(b: Booking) -> dict[str, object]:
+# ICICI debit card: MPS/<shop, cut at 11 characters>/<reference>/<number>/<city>
+_CARD = re.compile(r"^[A-Z]{3}/\s*(?P<shop>[^/]*[^/\s])\s*/\s*\d+\s*/\s*\d+\s*/")
+# ICICI transfer: MMT/IMPS/<reference>/<note, if any>/<name, cut at 10 characters>/<bank code>/...
+_IMPS = re.compile(
+    r"\bMMT/\s*IMPS/\s*\d+\s*/(?:\s*(?P<note>[^/]*?)\s*/)?\s*(?P<name>[^/]*[^/\s])\s*/\s*[A-Z]{4}\d"
+)
+_REFERENCE = re.compile(r"\d{6,}|\d{2}-\s?\d{2}-\s?\d{2,4}")  # new in every booking: references and dates
+
+
+def payee_of(text: str) -> str:
+    """The part of an Indian booking text that stays the same next time, so an answer can be remembered."""
+    if card := _CARD.match(text):
+        return card["shop"]
+    return " ".join(_REFERENCE.sub(" ", text).split()) or text
+
+
+def _row(b: Booking, currency: str) -> dict[str, object]:
     upi = b.extra.get("upi_payee")
+    imps = _IMPS.search(b.text) if currency == "INR" else None
+    kind = UPI if upi else IMPS if imps else _KINDS.get(b.kind) or b.kind or transaction_type(b.text)
+    if imps:
+        payee, purpose = imps["name"], imps["note"] or ""
+    elif upi:
+        payee, purpose = upi, b.extra.get("upi_remark", "")
+    elif currency == "INR":
+        payee, purpose = payee_of(b.text), b.text
+    else:
+        payee, purpose = b.text, ""
     return {
         "Booking Date": b.booked.isoformat(),
         "Amount (€)": float(b.amount),  # in the account's own currency, see the Currency column
         "Balance (€)": None if b.balance is None else float(b.balance),
-        "Payee": upi or b.text,
-        "Purpose": b.extra.get("upi_remark", "") if upi else "",
-        "Transaction Type": UPI if upi else _KINDS.get(b.kind) or b.kind or transaction_type(b.text),
+        "Payee": payee,
+        "Purpose": purpose,
+        "Transaction Type": kind,
     }
 
 
 def to_result(st: AccountStatement, source: str, config: Config) -> ExtractResult:
     account = f"{st.bank}-{st.account[-4:]}"
-    rows = [{**_row(b), "Currency": st.currency} for b in st.bookings]
+    rows = [{**_row(b, st.currency), "Currency": st.currency} for b in st.bookings]
     return ExtractResult(
         bank=st.bank,
         account_iban=account,

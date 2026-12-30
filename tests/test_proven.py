@@ -254,3 +254,93 @@ def test_note_in_an_hdfc_narration_is_read() -> None:
     )
     fields = split_hdfc_upi(text)
     assert fields is not None and rules.from_note(fields.remark) == ("Mobility", "Taxi")
+
+
+@pytest.mark.parametrize(
+    ("text", "payee"),
+    [
+        ("MPS/DEMO CLINIC/612345678901/123456/DEMOCITY", "DEMO CLINIC"),
+        ("MPS/DEMO GR FL /612345678901/123456/DEMOCITY", "DEMO GR FL"),
+        ("IPS/SHOP 24/612345678901/202611051234/DEMOCITY", "SHOP 24"),
+        ("MOB IMPS/ 612345678901/ RAVI EXAMPLE", "MOB IMPS/ / RAVI EXAMPLE"),
+        ("123456789012: Int.Pd: 01- 07- 2026 to 30- 09- 2026", ": Int.Pd: to"),
+        ("612345678901", "612345678901"),  # nothing else to go by
+    ],
+)
+def test_payee_stays_the_same_when_only_the_reference_changes(text: str, payee: str) -> None:
+    assert proven.payee_of(text) == payee
+    assert proven.payee_of(text.replace("612345678901", "698765432109")) in (payee, "698765432109")
+
+
+@pytest.mark.parametrize(
+    ("text", "category"),
+    [
+        ("123456789012:WTax.Pd:01-07-2026to 30-09-2026", ("Government", "Taxes")),
+        ("123456789012: Int.Pd: 01- 07- 2026 to 30- 09- 2026", ("Income", "Other Income")),
+        ("MPS/DEMO CLINIC/1/2/DEMOCITY", ("Health", "Doctor")),
+        ("MPS/A B EYE CEN/1/2/DEMOCITY", ("Health", "Doctor")),
+        ("MPS/METRO BRAND/1/2/DEMOCITY", ("Shopping", "Clothing")),
+        ("MPS/EXAMPLE STO/1/2/DEMOCITY", None),  # sells everything: the owner decides
+        ("NFS/ CASH WDL/ 1/ X", None),  # nobody knows what cash was spent on
+    ],
+)
+def test_icici_booking_texts(text: str, category: tuple[str, str] | None) -> None:
+    assert rules.match(text, "INR") == category
+
+
+def test_a_shop_answered_once_is_known_next_month(config: Config) -> None:
+    from kubera.answers import Answers
+
+    Answers(config).learn("names", "EXAMPLE STO", ("Shopping", "Household"))
+    df = harmonize(
+        [
+            to_frame(
+                [
+                    {
+                        "Booking Date": f"2026-{m}-05",
+                        "Amount (€)": -900.0,
+                        "Payee": proven.payee_of(f"MPS/EXAMPLE STO/6123456789{m}/1234{m}/DEMOCITY"),
+                        "Currency": "INR",
+                    }
+                    for m in (10, 11)
+                ],
+                iban="ICICI-1",
+                account_name="ICICI",
+                source="a",
+            )
+        ],
+        config,
+    )
+    assert set(categorize(df, config)["Categorised By"]) == {"you"}
+
+
+@pytest.mark.parametrize(
+    ("text", "payee", "note"),
+    [
+        ("MMT/IMPS/612345678901/Family/RAVIEXAMPL/ABCD0001234/chgRs5.00GSTRs0.90", "RAVIEXAMPL", "Family"),
+        ("MMT/IMPS/612345678901/RAVIEXAMPL/ABCD000123 4/chgRs15.00GSTRs2.70", "RAVIEXAMPL", ""),
+        ("Ravi MMT/IMPS/612345678901/Ravi /ABCD0001234/chgRs5.00", "Ravi", ""),
+    ],
+)
+def test_icici_transfer_gives_name_and_note(text: str, payee: str, note: str) -> None:
+    from datetime import date
+    from decimal import Decimal
+
+    from kubera.parsers.common import Booking
+
+    row = proven._row(Booking(date(2026, 11, 5), text, Decimal("-500")), "INR")
+    assert (row["Payee"], row["Purpose"], row["Transaction Type"]) == (payee, note, "IMPS")
+
+
+@pytest.mark.parametrize(
+    ("text", "category"),
+    [
+        ("INT ON SB AC [1234.00] TAX[385.00]", ("Income", "Other Income")),
+        ("Interest paid till 30-JUN-2026", ("Income", "Other Income")),
+        ("DR CARD CHARGES GST ANNUAL 1234XXXXXXXX5678", ("Banking", "Bank Fees")),
+        ("AMC PINS CHARGES FY 2026+GST", ("Banking", "Bank Fees")),
+        ("RAVI INTERESTING CHARGES", None),
+    ],
+)
+def test_interest_and_charges(text: str, category: tuple[str, str] | None) -> None:
+    assert rules.match(text, "INR") == category
