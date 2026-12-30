@@ -7,8 +7,12 @@ import pytest
 
 from kubera.parsers.common import (
     AccountStatement,
+    Booking,
+    Line,
     RawRow,
     StatementError,
+    Word,
+    attach_nearest,
     bookings_from_running_balance,
     is_amount,
     mask,
@@ -181,3 +185,98 @@ def test_read_lines_tolerance_splits_lines_further_apart() -> None:
         assert [ln.text for ln in read_lines(pdf)] == ["a", "b"]
     with open_pdf(data) as pdf:
         assert [ln.text for ln in read_lines(pdf, y_tolerance=4)] == ["a b"]
+
+
+# ---------- edges found by mutation testing (exact messages, boundaries, ties) ----------
+
+
+def test_line_between_includes_left_edge_excludes_right_edge() -> None:
+    ln = Line(1, 0.0, [Word("a", 10, 15, 0), Word("b", 20, 25, 0), Word("c", 30, 35, 0)])
+    assert [w.text for w in ln.between(10, 30)] == ["a", "b"]
+
+
+def test_statement_check_message_states_the_sum() -> None:
+    st = AccountStatement("B", "1234", "EUR", None, None, Decimal("100"), Decimal("50"))
+    st.bookings = [Booking(date(2026, 1, 1), "x", Decimal("-30"))]
+    st.check()
+    assert st.errors == ["B 1234: opening 100 + bookings -30 = 70, but closing is 50"]
+
+
+def test_open_pdf_messages_are_exact() -> None:
+    with pytest.raises(StatementError, match=r"^not a PDF file$"):
+        open_pdf(b"hello, not a pdf")
+    with pytest.raises(StatementError, match=r"^cannot open PDF: PdfminerException$"):
+        open_pdf(_blank_pdf(password="made-up-test-password"), "wrong")
+
+
+def test_open_pdf_starts_at_the_first_header() -> None:
+    # a later "%PDF-" (here a trailing comment) must not be taken as the start
+    with open_pdf(b"\x22\xd7\xa6" + _blank_pdf() + b"%PDF-1.4 trailing comment\n") as pdf:
+        assert len(pdf.pages) == 1
+
+
+def test_open_pdf_without_password_opens_owner_only_lock() -> None:
+    from io import BytesIO
+
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.encrypt(user_password="", owner_password="owner-only", algorithm="RC4-128")
+    buf = BytesIO()
+    writer.write(buf)
+    with open_pdf(buf.getvalue()) as pdf:
+        assert len(pdf.pages) == 1
+
+
+class _FakePage:
+    def __init__(self, words: list[tuple[str, float]]) -> None:
+        self._words = words
+
+    def extract_words(self) -> list[dict[str, object]]:
+        return [
+            {"text": t, "x0": i * 10.0, "x1": i * 10.0 + 5, "top": top}
+            for i, (t, top) in enumerate(self._words)
+        ]
+
+
+class _FakePdf:
+    def __init__(self, *pages: _FakePage) -> None:
+        self.pages = list(pages)
+
+
+def test_read_lines_word_exactly_at_tolerance_stays_on_the_line() -> None:
+    pdf = _FakePdf(_FakePage([("a", 50.0), ("b", 52.5), ("c", 52.6)]))
+    assert [ln.text for ln in read_lines(pdf)] == ["a b", "c"]
+
+
+def test_parse_amount_error_names_the_text() -> None:
+    with pytest.raises(ValueError, match=r"^not an amount: 'ALDI'$"):
+        parse_amount("ALDI", ",")
+
+
+def test_mask_keeps_letters_of_either_case() -> None:
+    assert mask("acc-12Ab") == "12Ab"
+    assert mask("XYZW") == "XYZW"
+
+
+def test_running_balance_error_message_is_exact() -> None:
+    text = "A" * 39 + "BC"  # 41 characters: the message shows the first 40
+    rows = [_row(1, ["10.00"], "90.00"), RawRow(date(2026, 1, 2), text, [Decimal("1.00")], Decimal("80.00"))]
+    _, errors = bookings_from_running_balance(Decimal("100.00"), rows, "t")
+    assert errors == [
+        f"t row 2 (2026-01-02, {'A' * 39 + 'B'!r}): balance moved by -10.00, printed amounts ['1.00']"
+    ]
+
+
+def _line(page: int, top: float) -> Line:
+    return Line(page, top, [Word(f"{page}:{top}", 0, 1, top)])
+
+
+def test_attach_nearest_skips_other_pages_drops_far_lines_and_ties_go_to_the_later_anchor() -> None:
+    anchors = [_line(1, 100), _line(2, 100), _line(2, 110)]
+    near_p2, tie_p2, edge_p2, far_p2 = _line(2, 101), _line(2, 105), _line(2, 113), _line(2, 114)
+    out = attach_nearest(anchors, [near_p2, tie_p2, edge_p2, far_p2], max_distance=3)
+    assert out == {0: [], 1: [near_p2], 2: [edge_p2]}  # tie at 5 is beyond 3; 113 is exactly 3 away
+    out = attach_nearest(anchors, [tie_p2], max_distance=5)
+    assert out == {0: [], 1: [], 2: [tie_p2]}  # equal distance: the later anchor wins

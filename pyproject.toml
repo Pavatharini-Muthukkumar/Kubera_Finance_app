@@ -56,3 +56,12 @@ branch = true
 [tool.coverage.report]
 fail_under = 90
 show_missing = true
+
+# Mutation testing (run by hand, not in CI: `mutmut run`, then `mutmut results`).
+# Mutates the parsers and runs the tests GitHub runs (no private statements).
+[tool.mutmut]
+source_paths = ["kubera/parsers"]
+pytest_add_cli_args_test_selection = [
+    "tests/test_common.py", "tests/test_parsers_synthetic.py", "tests/test_parsers_edges.py", "tests/test_upi.py",
+    "tests/test_properties.py",
+]
