@@ -1,70 +1,119 @@
+<div align="center">
+
+<img src="https://i.postimg.cc/rwFKCB0K/kubera-round-icon-transparent.png" alt="Kubera logo" width="120">
+
 # Kubera Finance
 
-**Bank statements in, categorised transactions out.** Kubera reads PDF and Excel
-statements from German banks, cleans and de-duplicates the bookings, categorises
-them with Google Gemini, detects recurring contracts, and loads the result into
-Supabase, where the [Kubera dashboard](https://github.com/Pavatharini-Muthukkumar/kubera_finance_app_ui)
-(Appsmith) shows monthly income, spending and balances.
+**Bank statements in, categorised transactions out. Exact code for the numbers, AI only for the labels.**
 
-![Kubera Logo](https://i.postimg.cc/rwFKCB0K/kubera-round-icon-transparent.png)
+[![ci](https://github.com/Pavatharini-Muthukkumar/Kubera_Finance_app/actions/workflows/ci.yml/badge.svg)](https://github.com/Pavatharini-Muthukkumar/Kubera_Finance_app/actions/workflows/ci.yml)
+![Python 3.11 and 3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
+![Types: mypy strict](https://img.shields.io/badge/types-mypy%20strict-blue)
+![Lint: ruff](https://img.shields.io/badge/lint-ruff-blue)
 
-## Try it
+[**Live demo**](https://kuberafinanceapp.streamlit.app/) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Design decisions](docs/adr)
 
-**Live demo:** upload a statement (or use the built-in synthetic sample) and see every
-booking categorised, with the method that decided it:
-**[Open the Kubera demo](https://kuberafinanceapp.streamlit.app/)**
+</div>
+
+Money in two countries means many banks, and every bank prints its statements differently. Kubera
+reads statements from German and Indian banks, turns them into one clean list of bookings, sorts
+them into categories and finds recurring payments.
+
+A wrong amount in a finance app is worse than a missing one, because nobody notices it. So Kubera
+follows one rule: **exact code reads the numbers, and a language model only ever picks a category.**
 
 ![Kubera demo](docs/demo.png)
-*The demo on the synthetic sample, here running without an API key: 9 bookings are
-decided by merchant rules and 6 wait for review. With a Gemini key configured, those 6
-are categorised by Gemini and labelled "✨ Gemini".*
+*The [live demo](https://kuberafinanceapp.streamlit.app/) on its synthetic sample, here without an
+API key: merchant rules decide 9 of 15 bookings and 6 wait for review. The free server sleeps when
+nobody visits; if it does, press the wake-up button and give it about a minute.*
 
-Run it locally: `pip install -r requirements.txt && streamlit run demo/app.py`
+## Engineering highlights
+
+| What | How |
+|---|---|
+| **Proven, not trusted** | Five statement readers check opening balance + bookings = closing balance to the cent. A mismatch is reported, never corrected silently. |
+| **The model has limits** | Clear merchants are decided by rules. Gemini gets the rest in batches, and any answer outside a fixed table (14 categories, 61 subcategories) is rejected and queued for review. |
+| **Tests that are tested** | Mutation testing planted 1,635 small bugs in the statement readers; the tests caught 96.9% of them. The first run caught 73%, which showed where the tests were weak. |
+| **Generated inputs** | Property-based tests (Hypothesis) found two real crashes that hand-written examples had missed. |
+| **Checked on every push** | Lint, strict types, 90% branch-coverage floor, dependency audit and secret scan, on Python 3.11 and 3.12. |
+| **Decisions written down** | Short [decision records](docs/adr) say what was chosen, what was rejected and why. |
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    A[PDF / XLSX statements<br/>DKB · N26 · Deutsche Bank · Barclays] --> B[Extract<br/>one parser per bank]
-    B --> C[Clean & de-duplicate<br/>stable id per booking]
-    C --> D[Rules<br/>self transfers]
-    D --> R[Merchant rules<br/>well-known merchants]
-    R --> E[Gemini<br/>everything else: batched, validated, cached]
-    E --> F[Contracts<br/>recurring payments]
-    F --> G[(Supabase<br/>tables + views)]
-    G --> H[Appsmith dashboard]
+    subgraph run["kubera run"]
+        A["German statements<br/>DKB, N26, Deutsche Bank, Barclays"] --> C["Clean and de-duplicate"]
+        C --> R["Rules<br/>own transfers, known merchants"]
+        R -->|"everything else"| E["Gemini<br/>answer validated"]
+        R --> F["Recurring payments"]
+        E --> F
+    end
+    F --> G[("Supabase")]
+    G --> H["Dashboard"]
+    subgraph v2["Statement readers (v2)"]
+        I["HDFC, ICICI, Axis,<br/>Trade Republic, easybank"] --> P["Exact reader"]
+        P --> K{"Balances add up?"}
+        K -->|"no"| X["Reported as an error"]
+        K -->|"yes"| Y["Verified bookings"]
+    end
+    Y -.->|"planned"| C
 ```
 
 | Stage | What it does |
 |---|---|
-| **Extract** | Detects the bank from the statement header, then parses bookings, counterparty IBANs and the closing balance. |
-| **Clean** | One schema for all banks; ISO week, month, quarter; text stripped of amounts, IBANs and noise. |
-| **De-duplicate** | Every booking gets a stable id, so overlapping statements never double-count, while two identical purchases on one day are both kept. |
-| **Self transfers** | Money moved between your own accounts (by IBAN or by your name) is excluded from income and spending, decided by rule before any model call. |
-| **Categorise (hybrid)** | Unmistakable merchants (REWE, dm, Deutsche Bahn, Netflix: about 30 patterns) are decided by **rule**: free, instant, deterministic. Everything else goes to **Gemini**: about 40 texts per call, answers checked against a fixed table (14 main categories, 61 subcategories), anything outside it rejected and queued for review, results cached. Every booking records who decided it in `Categorised By`. |
-| **Contracts** | Payments to the same counterparty on a weekly, monthly, quarterly or yearly grid, with a steady amount. One late payment does not hide a contract. |
-| **Dashboard data** | SQL views compute every number the dashboard shows: monthly totals, category spending, balances, contracts and the review queue. |
+| **Extract** | Detects the bank from the statement header, then reads bookings, counterparty IBANs and the closing balance. |
+| **De-duplicate** | Every booking gets a stable id: overlapping statements never count twice, while two identical purchases on one day are both kept. |
+| **Own transfers** | Money moved between your own accounts is not income or spending. Decided by rule, before any model call. |
+| **Categorise** | About 30 merchant patterns by rule, the rest by Gemini. Every booking records who decided it. |
+| **Recurring payments** | Finds weekly, monthly, quarterly and yearly payments with a steady amount. One late payment does not hide a contract. |
+| **Dashboard data** | SQL views compute every number the [Appsmith dashboard](https://github.com/Pavatharini-Muthukkumar/kubera_finance_app_ui) shows. |
 
-## Why rules *and* an LLM
-
-Sending "REWE Markt" to a language model costs time and money and can, rarely, come back
-different. Sending "SEPA Lastschrift Mandat 4711 Physiotherapie am Markt" to a keyword
-list does not work at all. So each tool does what it is good at:
+### Why rules *and* a language model
 
 | | Merchant rules | Gemini |
 |---|---|---|
-| Covers | ~30 well-known merchant patterns | the long tail: local shops, unusual purpose texts |
-| Cost / latency | none | batched, ~40 texts per call, cached forever |
-| Same input, same answer | always | validated against a fixed category table |
+| Good at | well-known merchants such as REWE, dm, Netflix | the long tail: local shops, unusual purpose texts |
+| Cost and speed | free, instant | about 40 texts per call, results cached |
+| Trust | same input, same answer | checked against a fixed category table |
 
-The rules are audited against Gemini rather than trusted blindly:
+The rules are not trusted blindly either: `kubera audit-rules` asks Gemini about every text a rule
+decided and reports where the two differ.
+
+## Exact statement readers
+
+| Bank | Statement | What proves it was read correctly |
+|---|---|---|
+| HDFC | savings account | running balance on every row, summary totals and counts |
+| ICICI | NRE and NRO accounts in one PDF | running balance per account, page-1 summary |
+| Axis | NRE and NRO accounts and fixed deposits in one PDF | running balance per account, savings summary |
+| Trade Republic | cash account | running balance on every row, overview totals |
+| easybank | Visa credit card | old balance + bookings = new balance |
+
+Where a statement prints a running balance, each booking's sign comes from the change in that
+balance, and the printed amount must match it exactly. A lost line or a misread digit therefore
+shows up at once. HDFC UPI bookings are also split into payee, UPI address, IFSC, reference and remark.
+
+```python
+from kubera.parsers import hdfc
+from kubera.parsers.common import read_file
+
+for statement in hdfc.parse(read_file("statement.pdf", password="...")):
+    print(statement.account, statement.closing, len(statement.bookings), statement.errors)
+```
+
+### Check a folder of your own statements
+
+Put the PDFs in a folder named after the bank (`hdfc`, `icici`, `axis`, `trade_republic` or
+`easybank`) inside `samples/`, which is git-ignored, and run:
 
 ```bash
-kubera audit-rules        # asks Gemini about every rule-decided text
-# output format (example):
-#   rules and Gemini agree on NN% of MM distinct merchant texts
-#   differ: '<merchant text>': rule <category> | gemini <category>
+python scripts/check_samples.py samples/hdfc
 ```
+
+The checker reads every statement, checks its balances, and checks that each month opens at the
+previous month's closing balance. The result is written to `samples/report.md`. For a locked PDF
+it asks for the password with hidden input; the password is never saved.
 
 ## Quick start
 
@@ -88,7 +137,30 @@ kubera run --input examples --out out --no-llm
   accounts with balance: 1 -> out/accounts.csv
 ```
 
-## Your own statements
+## Status
+
+| Part | State |
+|---|---|
+| German banks, categories, recurring payments, Supabase upload, demo | working |
+| Exact readers for five more banks, with checker | working on their own |
+| Connecting those readers to `kubera run` | next |
+| Daily run in the cloud ([AWS Lambda, design](docs/adr/0002-aws-lambda-and-parameter-store.md)) and a phone app | planned |
+
+## Privacy
+
+Statements, `samples/`, outputs, `.env`, `kubera.toml` and the category cache are git-ignored. The
+repository contains only code and synthetic examples. The readers run entirely on your own machine.
+
+Gemini, if you switch it on, receives the payee and purpose text of bookings no rule could decide.
+Amounts and European IBANs are removed first, but the text can still contain a person's name or a reference
+number. `kubera run --no-llm` keeps everything local.
+
+## Setup and reference
+
+<details>
+<summary><b>Your own statements, dashboard, demo hosting, project layout and tests</b></summary>
+
+### Your own statements
 
 1. `cp .env.example .env` and add your `GEMINI_API_KEY` (and Supabase keys to upload).
 2. `cp kubera.example.toml kubera.toml` and add your names and IBANs. This file is
@@ -105,7 +177,21 @@ kubera audit-rules         # measure how often the merchant rules agree with Gem
 Re-running is always safe: bookings are matched by id, so nothing is duplicated
 locally or in Supabase.
 
-## Hosting the demo (free)
+### Supabase setup
+
+Run [`sql/schema.sql`](sql/schema.sql) once in the Supabase SQL editor. It creates
+the `transactions` and `accounts` tables and the views the dashboard reads:
+
+| View | Used for |
+|---|---|
+| `v_months` | month dropdown |
+| `v_monthly_summary` | income, expenses, net per month (own transfers excluded) |
+| `v_category_expenses`, `v_subcategory_expenses` | spending chart and drill-down; uncategorised bookings appear as *Uncategorised* so the chart adds up to the totals |
+| `v_total_balance`, `v_account_balances` | balance card |
+| `v_contracts` | recurring payments and next due date |
+| `v_needs_review` | bookings that still need a category |
+
+### Hosting the demo (free)
 
 1. Sign in at [share.streamlit.io](https://share.streamlit.io) with GitHub and choose **Create app**.
 2. Repository `Pavatharini-Muthukkumar/Kubera_Finance_app`, branch `main`, main file `demo/app.py`.
@@ -120,25 +206,14 @@ locally or in Supabase.
 The demo caps Gemini at 60 new texts per upload and 1,500 per day, processes uploads in a
 temporary folder that is deleted immediately, and never shares results between visitors.
 
-## Supabase setup
-
-Run [`sql/schema.sql`](sql/schema.sql) once in the Supabase SQL editor. It creates
-the `transactions` and `accounts` tables and the views the dashboard reads:
-
-| View | Used for |
-|---|---|
-| `v_months` | month dropdown |
-| `v_monthly_summary` | income, expenses, net per month (own transfers excluded) |
-| `v_category_expenses`, `v_subcategory_expenses` | spending chart and drill-down; uncategorised bookings appear as *Uncategorised* so the chart adds up to the totals |
-| `v_total_balance`, `v_account_balances` | balance card |
-| `v_contracts` | recurring payments and next due date |
-| `v_needs_review` | bookings that still need a category |
-
-## Project layout
+### Project layout
 
 ```
 kubera/
-  extractors/      one module per bank + detection
+  extractors/      German banks for `kubera run`: one module per bank + detection
+  parsers/         v2 statement readers: HDFC, ICICI, Axis, Trade Republic, easybank
+    common.py      PDF lines, amounts and the balance checks
+    upi.py         splits HDFC UPI text into its fields
   transform.py     schema, derived fields, de-duplication, self transfers
   rules.py         merchant rules (the deterministic half of the hybrid)
   categorize.py    hybrid categorisation, Gemini batching, validation, cache, rule audit
@@ -146,25 +221,27 @@ kubera/
   pipeline.py      the stages as one call
   upload.py        Supabase upsert
   cli.py           `kubera` command
+scripts/           check_samples.py: check a folder of your own statements
+docs/adr/          decision records: why it is built this way
 sql/schema.sql     tables and dashboard views
 tests/             synthetic statements, no real data
 demo/app.py        Streamlit demo
 examples/          synthetic demo export
 ```
 
-## Tests
+### Tests
 
 ```bash
 pytest
 ```
 
-All tests run on synthetic statement text: no real bank data, no API key and no network needed.
+The tests use synthetic statements: no real bank data, no API key and no network needed. A few
+extra tests compare the readers with private sample PDFs and are skipped when those are absent.
+Mutation testing runs by hand with `mutmut run`.
 
-## Privacy
-
-Statements, outputs, `.env`, `kubera.toml` and the category cache are all
-git-ignored. The repository contains only code and synthetic examples.
+</details>
 
 ## Author
 
-**Pavatharini Muthukkumar** · [LinkedIn](https://www.linkedin.com/in/pavatharini-muthukkumar)
+**Pavatharini Muthukkumar**, senior AI engineer (computer vision, document AI, LLM agents, AWS) ·
+[LinkedIn](https://www.linkedin.com/in/pavatharini-muthukkumar)
