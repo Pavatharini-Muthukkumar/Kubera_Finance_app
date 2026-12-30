@@ -103,7 +103,8 @@ if key:
     st.success(f"✨ Gemini is on: up to {MAX_NEW_TEXTS_PER_UPLOAD} new merchant texts per upload.", icon="✨")
 else:
     st.info(
-        "Gemini is off on this server (no API key configured): only rules run, the rest is marked *needs review*."
+        "Gemini is off on this server (no API key configured): "
+        "only rules run, the rest is marked *needs review*."
     )
 
 left, right = st.columns([3, 2])
@@ -111,7 +112,10 @@ with left:
     upload = st.file_uploader(
         "Statement: DKB, N26 or Deutsche Bank PDF, or a Barclays Excel export",
         type=["pdf", "xlsx"],
-        help="Please upload a sample or anonymised statement. Files are processed in memory and deleted right after.",
+        help=(
+            "Please upload a sample or anonymised statement. "
+            "Files are processed in memory and deleted right after."
+        ),
     )
 with right:
     st.write("No statement at hand?")

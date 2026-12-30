@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 from datetime import datetime
+from pathlib import Path
 
 from kubera.amounts import compact, parse_amount
 from kubera.config import Config

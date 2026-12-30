@@ -48,7 +48,7 @@ def parse_sheet(raw: pd.DataFrame, source: str, config: Config) -> ExtractResult
             if transaction_type(desc) == "Other"
             else transaction_type(desc),
         }
-        for d, a, desc in zip(dates, table["Betrag"], descriptions)
+        for d, a, desc in zip(dates, table["Betrag"], descriptions, strict=True)
         if parse_amount(a) is not None
     ]
 

@@ -123,7 +123,7 @@ def apply_self_transfers(df: pd.DataFrame, config: Config) -> pd.DataFrame:
 
 
 def mark_excluded(df: pd.DataFrame) -> pd.DataFrame:
-    pairs = list(zip(df["Main Category"], df["Subcategory"]))
+    pairs = list(zip(df["Main Category"], df["Subcategory"], strict=True))
     df["Excluded from Disposable Income"] = [p in EXCLUDED_PAIRS for p in pairs]
     df["needs_manual_input"] = (df["Main Category"].fillna("") == "") | (df["Subcategory"].fillna("") == "")
     return df

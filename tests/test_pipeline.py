@@ -141,7 +141,7 @@ def test_hybrid_rules_first_then_gemini_and_every_row_says_who_decided(config):
 
 
 def test_demo_cap_limits_new_gemini_texts(config):
-    df = harmonize([frame([tx("2025-05-0%d" % i, -1.0, f"Unknown {i}") for i in range(1, 6)])], config)
+    df = harmonize([frame([tx(f"2025-05-0{i}", -1.0, f"Unknown {i}") for i in range(1, 6)])], config)
     prompts = []
     fake = _fake_gemini({f"Unknown {i}": ("Shopping", "Other Shopping") for i in range(1, 6)}, prompts)
     out = categorize(df, config, fake, max_new_texts=2)
