@@ -14,7 +14,7 @@ from decimal import Decimal
 import pytest
 
 from kubera.parsers import axis, easybank, hdfc, icici, trade_republic
-from kubera.parsers.common import Line, StatementError, Word
+from kubera.parsers.common import AccountStatement, Line, StatementError, Word
 
 D = Decimal
 
@@ -114,9 +114,19 @@ def test_hdfc_summary_mismatch_is_reported() -> None:
     assert any("counts" in e for e in st.errors)
 
 
-def test_hdfc_rejects_other_documents() -> None:
-    with pytest.raises(StatementError):
-        hdfc.parse([L(1, 10, (38, "Hello"))])
+@pytest.mark.parametrize(
+    "parse, message",
+    [
+        (hdfc.parse, "not an HDFC savings statement"),
+        (icici.parse, "not an ICICI NRI statement"),
+        (axis.parse, "not an Axis relationship statement"),
+        (trade_republic.parse, "not a Trade Republic statement"),
+        (easybank.parse, "not an easybank credit card statement"),
+    ],
+)
+def test_each_parser_refuses_other_documents_and_says_which(parse: object, message: str) -> None:
+    with pytest.raises(StatementError, match=message):
+        parse([L(1, 10, (38, "Hello"))])  # type: ignore[operator]
 
 
 # ---------------------------------------------------------------- ICICI
@@ -457,3 +467,104 @@ def test_icici_account_without_transactions_has_no_section() -> None:
     assert nre.errors == [] and nro.errors == []
     assert (nro.account, nro.bookings, nro.opening, nro.closing) == ("2222", [], D("1008.00"), D("1008.00"))
     assert "summary" in nro.note
+
+
+# ---- complete output: every field of every statement and booking --------------------------
+# The tests above check what matters most; these pin everything else (dates, kinds, balances per
+# row, currency, period), so a change anywhere in a parser's output shows up (mutation testing
+# found such changes going unnoticed).
+
+
+def full(st: AccountStatement) -> tuple[object, ...]:
+    head = (st.bank, st.account, st.account_type, st.currency, st.period_start, st.period_end)
+    rows = [(b.booked, b.amount, b.balance, b.kind, b.text, b.extra) for b in st.bookings]
+    return (*head, st.opening, st.closing, st.note, st.errors, rows)
+
+
+def test_hdfc_complete_output() -> None:
+    upi = {
+        "upi_payee": "SHOPNAME", "upi_vpa": "*hop@payuaxis", "upi_ifsc": "UTIB001PAYU",
+        "upi_ref": "123456789012", "upi_remark": "UPIIntent", "value_date": "2026-11-05",
+    }  # fmt: skip
+    text = (
+        "UPI-SHOPNAME-*hop@payuaxis-UTIB001PAYU-123456789012-UPIIntent Value Dt 05/11/2026 Ref 123456789012"
+    )
+    (st,) = hdfc.parse(hdfc_lines())
+    assert full(st) == (
+        "HDFC", "1234", "savings", "INR", date(2026, 11, 1), date(2026, 11, 30),
+        D("100000.00"), D("104750.00"), "", [],
+        [
+            (date(2026, 11, 5), D("-250.00"), D("99750.00"), "", text, upi),
+            (date(2026, 11, 10), D("5000.00"), D("104750.00"), "", "NEFT CR-EMPLOYER", {}),
+        ],
+    )  # fmt: skip
+
+
+def test_icici_complete_output() -> None:
+    nre, nro = icici.parse(icici_lines())
+    dec = (date(2025, 12, 1), date(2025, 12, 31))
+    assert full(nre) == (
+        "ICICI", "1111", "NRE", "INR", *dec, D("100000.00"), D("110000.00"), "", [],
+        [
+            (date(2025, 12, 11), D("-5000.00"), D("95000.00"), "NET BANKING",
+             "BIL/BPAY/000000000001/FUND SOME FUND", {}),
+            (date(2025, 12, 20), D("15000.00"), D("110000.00"), "REMITTANCE IN", "SRS/TEST", {}),
+        ],
+    )  # fmt: skip
+    assert full(nro) == (
+        "ICICI", "2222", "NRO", "INR", *dec, D("1000.00"), D("1008.00"), "", [],
+        [
+            (date(2025, 12, 31), D("10.00"), D("1010.00"), "", "INTEREST", {}),
+            (date(2025, 12, 31), D("-2.00"), D("1008.00"), "", "TAX", {}),
+        ],
+    )  # fmt: skip
+
+
+def test_axis_complete_output() -> None:
+    (nre, nro), deposits = axis.parse_with_deposits(axis_lines())
+    nov = (date(2026, 11, 1), date(2026, 11, 30))
+    assert full(nre) == (
+        "Axis", "1111", "NRE PRIME", "INR", *nov, D("100000.00"), D("90000.00"), "", [],
+        [(date(2026, 11, 19), D("-10000.00"), D("90000.00"), "", "SID-TD/000000000001/ACCOUNTHOL DER", {})],
+    )  # fmt: skip
+    assert full(nro) == ("Axis", "2222", "NRO PRIME", "INR", *nov, D("500.00"), D("500.00"), "", [], [])
+    assert [(d.account, d.kind, d.currency, d.principal, d.outstanding) for d in deposits] == [
+        ("3333", "NERI", "INR", D("10000.00"), D("10000.00"))
+    ]
+
+
+def test_axis_debit_summary_balance_is_negative() -> None:
+    # the NRO summary says 500.00 Dr (overdrawn) while the section closes at +500.00: must not pass
+    lines = amend(axis_lines(), at=(116, 543), new="Dr")
+    _, nro = axis.parse(lines)
+    assert any("summary" in e for e in nro.errors)
+
+
+def test_trade_republic_complete_output() -> None:
+    (st,) = trade_republic.parse(tr_lines())
+    assert full(st) == (
+        "Trade Republic", "3000", "cash account", "EUR", date(2026, 11, 1), date(2026, 11, 30),
+        D("100.00"), D("119.50"), "", [],
+        [
+            (date(2026, 11, 3), D("-30.50"), D("69.50"), "Kartentransaktion", "SHOP NAME", {}),
+            (date(2026, 11, 5), D("50.00"), D("119.50"), "Überweisung", "Incoming transfer from someone", {}),
+        ],
+    )  # fmt: skip
+
+
+def test_easybank_complete_output() -> None:
+    charge = {
+        "value_date": "28.11.2026", "card": "Visa", "original_currency": "INR",
+        "original_amount": "2.500,00", "rate_per_eur": "100,000",
+    }  # fmt: skip
+    payment = {"value_date": "05.12.2026", "reference": "MANDATE-REF"}
+    (st,) = easybank.parse(easybank_lines())
+    assert full(st) == (
+        "easybank", "7890", "Visa credit card", "EUR", date(2026, 11, 9), date(2026, 12, 7),
+        D("-100.00"), D("-25.00"), "", [],
+        [
+            (date(2026, 11, 27), D("-25.00"), None, "Kreditkarte", "SHOP CITY", charge),
+            (date(2026, 12, 5), D("100.00"), None, "Kreditkarte",
+             "Per Lastschrift dankend erhalten", payment),
+        ],
+    )  # fmt: skip
