@@ -11,7 +11,8 @@ import pandas as pd
 from kubera.categorize import Generate, categorize
 from kubera.config import Config
 from kubera.contracts import detect_contracts
-from kubera.extractors import ExtractResult, extract_file
+from kubera.extractors import extract_file
+from kubera.extractors.common import ExtractResult
 from kubera.transform import harmonize
 
 log = logging.getLogger(__name__)

@@ -123,7 +123,7 @@ class CategoryCache:
     def key(text: str) -> str:
         return " ".join(text.lower().split())
 
-    def get(self, text: str):
+    def get(self, text: str) -> list[str] | None:
         return self.data.get(self.key(text))
 
     def put(self, text: str, main: str, sub: str) -> None:
@@ -217,7 +217,7 @@ def categorize(
     if "Categorised By" not in df:
         df["Categorised By"] = ""
 
-    def open_rows():
+    def open_rows() -> pd.Index:
         return df.index[df["Main Category"].fillna("") == ""]
 
     for idx in open_rows():
@@ -229,7 +229,9 @@ def categorize(
     texts = sorted({t for t in df.loc[open_rows(), "text"] if t and cache.get(t) is None})
     if max_new_texts is not None:
         texts = texts[:max_new_texts]
-    calls, errors, rejected = 0, [], []
+    calls = 0
+    errors: list[str] = []
+    rejected: list[str] = []
     if generate is not None and texts:
         answers, calls = _ask_all(generate, texts, config.gemini_batch_size, errors, rejected)
         for text, pair in answers.items():  # unanswered texts stay uncached and are retried next run
@@ -262,6 +264,7 @@ def rule_agreement(df: pd.DataFrame, config: Config, generate: Generate) -> pd.D
     rows = []
     for text in texts:
         rule = rules.match(text)
+        assert rule is not None  # every text here was decided by a rule
         model = answers.get(text)
         rows.append(
             {

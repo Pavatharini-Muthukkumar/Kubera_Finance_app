@@ -66,9 +66,8 @@ def parse_lines(lines: list[str], source: str, config: Config) -> ExtractResult:
         ibans = find_ibans(text, exclude=iban)
         rows.append(
             {
-                "Booking Date": datetime.strptime(_DATE.match(first).group(1), "%d.%m.%Y").strftime(
-                    "%Y-%m-%d"
-                ),
+                # every block starts with a _DATE line, so its first 10 characters are the date
+                "Booking Date": datetime.strptime(first[:10], "%d.%m.%Y").strftime("%Y-%m-%d"),
                 "Amount (€)": parse_amount(amounts[-1]),
                 "Payee": _payee(text),
                 "IBAN": ibans[-1] if ibans else "",
@@ -89,5 +88,5 @@ def parse_lines(lines: list[str], source: str, config: Config) -> ExtractResult:
     return ExtractResult(BANK, iban, df, balance, balance_date)
 
 
-def extract(path, config: Config) -> ExtractResult:
+def extract(path: str | Path, config: Config) -> ExtractResult:
     return parse_lines(read_pdf_lines(path), source=Path(path).name, config=config)

@@ -23,7 +23,7 @@ BASE_NOISE = [
 ]
 
 
-def clean_text(text, patterns: list[str]) -> str:
+def clean_text(text: object, patterns: list[str]) -> str:
     if not isinstance(text, str):
         return ""
     for p in patterns:
@@ -31,7 +31,7 @@ def clean_text(text, patterns: list[str]) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _norm(text) -> str:
+def _norm(text: object) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
 
 

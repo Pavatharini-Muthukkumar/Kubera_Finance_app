@@ -63,5 +63,5 @@ def parse_sheet(raw: pd.DataFrame, source: str, config: Config) -> ExtractResult
     return ExtractResult(BANK, iban, df, balance, last_date, warnings)
 
 
-def extract(path, config: Config) -> ExtractResult:
+def extract(path: str | Path, config: Config) -> ExtractResult:
     return parse_sheet(pd.read_excel(path, header=None), source=Path(path).name, config=config)
