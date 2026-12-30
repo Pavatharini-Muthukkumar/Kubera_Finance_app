@@ -28,7 +28,7 @@ jobs:
         run: ruff format --check .
       - name: Types
         run: mypy
-      - name: Tests with coverage floor (90%)
+      - name: Tests with coverage floor (90%, whole package)
         run: pytest --cov --cov-report=term-missing
       # CVE-2026-137940 (Pillow ImageMath): no fixed release yet (checked 2026-12-29). Kubera, pdfplumber,
       # pdfminer and pypdf never call ImageMath; pdfplumber imports Pillow only to render page images,

@@ -32,7 +32,7 @@ include = ["kubera*"]
 testpaths = ["tests"]
 
 # Strict lint, format and type checks cover the whole package, the demo, scripts and tests.
-# The 90% coverage floor covers kubera/parsers; the rest of the package follows (open item B3).
+# The 90% branch-coverage floor covers the whole package and the checker script.
 [tool.ruff]
 line-length = 110
 target-version = "py311"
@@ -50,7 +50,7 @@ module = ["pdfplumber", "pdfplumber.*", "supabase", "supabase.*"]
 ignore_missing_imports = true
 
 [tool.coverage.run]
-source = ["kubera.parsers"]
+source = ["kubera", "scripts"]
 branch = true
 
 [tool.coverage.report]
