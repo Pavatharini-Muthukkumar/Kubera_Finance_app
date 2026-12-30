@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -21,7 +23,7 @@ class ExtractResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def read_pdf_lines(path, max_pages: int | None = None) -> list[str]:
+def read_pdf_lines(path: str | Path, max_pages: int | None = None) -> list[str]:
     import pdfplumber
 
     lines: list[str] = []
@@ -52,7 +54,7 @@ def transaction_type(text: str) -> str:
     return "Other"
 
 
-def to_frame(rows: list[dict], *, iban: str, account_name: str, source: str) -> pd.DataFrame:
+def to_frame(rows: list[dict[str, Any]], *, iban: str, account_name: str, source: str) -> pd.DataFrame:
     """Rows -> DataFrame with exactly EXTRACTED_COLUMNS, account fields filled in."""
     df = pd.DataFrame(rows)
     for col in EXTRACTED_COLUMNS:
@@ -63,7 +65,5 @@ def to_frame(rows: list[dict], *, iban: str, account_name: str, source: str) -> 
     df["Currency"] = df["Currency"].fillna("EUR")
     df["Source File"] = source
     if "Transaction Type" in df:
-        df["Transaction Type"] = df["Transaction Type"].fillna(
-            df["Purpose"].fillna("").map(transaction_type)
-        )
+        df["Transaction Type"] = df["Transaction Type"].fillna(df["Purpose"].fillna("").map(transaction_type))
     return df[EXTRACTED_COLUMNS]

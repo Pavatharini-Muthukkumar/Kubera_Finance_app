@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 from datetime import datetime
+from pathlib import Path
 
 from kubera.amounts import compact, parse_amount
 from kubera.config import Config
@@ -51,14 +51,16 @@ def parse_lines(lines: list[str], source: str, config: Config) -> ExtractResult:
                 counterparty = compact(m2.group(1))
             else:
                 purpose.append(nxt.strip())
-        rows.append({
-            "Booking Date": datetime.strptime(date, "%d.%m.%Y").strftime("%Y-%m-%d"),
-            "Amount (€)": parse_amount(amount),
-            "Payee": payee.strip(),
-            "IBAN": "" if counterparty == iban else counterparty,
-            "Purpose": " ".join(p for p in purpose if p),
-            "Transaction Type": transaction_type(" ".join([payee, *purpose])),
-        })
+        rows.append(
+            {
+                "Booking Date": datetime.strptime(date, "%d.%m.%Y").strftime("%Y-%m-%d"),
+                "Amount (€)": parse_amount(amount),
+                "Payee": payee.strip(),
+                "IBAN": "" if counterparty == iban else counterparty,
+                "Purpose": " ".join(p for p in purpose if p),
+                "Transaction Type": transaction_type(" ".join([payee, *purpose])),
+            }
+        )
 
     balance = None
     for line in lines:
@@ -72,5 +74,5 @@ def parse_lines(lines: list[str], source: str, config: Config) -> ExtractResult:
     return ExtractResult(BANK, iban, df, balance, last_date)
 
 
-def extract(path, config: Config) -> ExtractResult:
+def extract(path: str | Path, config: Config) -> ExtractResult:
     return parse_lines(read_pdf_lines(path), source=Path(path).name, config=config)

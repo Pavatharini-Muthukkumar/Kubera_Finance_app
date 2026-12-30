@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 from kubera.config import load_config
 
 
-def _run(args) -> int:
+def _run(args: argparse.Namespace) -> int:
     from kubera.categorize import gemini_generator
     from kubera.pipeline import run
 
@@ -48,7 +48,7 @@ def _run(args) -> int:
     return 1 if result.skipped and not len(tx) else 0
 
 
-def _upload(args) -> int:
+def _upload(args: argparse.Namespace) -> int:
     from kubera.upload import upload
 
     out = Path(args.out)
@@ -59,7 +59,7 @@ def _upload(args) -> int:
     return 0
 
 
-def _audit(args) -> int:
+def _audit(args: argparse.Namespace) -> int:
     from kubera.categorize import gemini_generator, rule_agreement
 
     config = load_config(args.config)
@@ -72,7 +72,7 @@ def _audit(args) -> int:
     share = report["agree"].mean()
     print(f"rules and Gemini agree on {share:.0%} of {len(report)} distinct merchant texts")
     for row in report[~report["agree"]].itertuples():
-        print(f"  differ: {row.text[:50]!r}: rule {row.rule} | gemini {row.gemini}")
+        print(f"  differ: {str(row.text)[:50]!r}: rule {row.rule} | gemini {row.gemini}")
     return 0
 
 
@@ -100,8 +100,10 @@ def main(argv: list[str] | None = None) -> int:
     a.set_defaults(func=_audit)
 
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s %(message)s")
-    return args.func(args)
+    logging.basicConfig(
+        level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s %(message)s"
+    )
+    return int(args.func(args))
 
 
 if __name__ == "__main__":

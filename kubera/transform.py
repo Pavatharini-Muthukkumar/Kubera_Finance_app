@@ -19,19 +19,45 @@ BASE_NOISE = [
     r"(?i)rechnung(?:snummer|s-?nr\.?)?\s*:?\s*\S*\d\S*",
     r"(?i)www\.\S+",
     r"[+-]?\d{1,3}(?:[.,]\d{3})*[.,]\d{2}\s*(?:EUR|€)?",  # amounts
-    r"\bDE\d{20}\b",  # IBANs
+    r"(?i)\bDE\d{2}(?:\s?\d){18}\b",  # German IBANs, with or without spaces, even with a typo
+]
+
+# Length of an IBAN per country (ISO 13616), for the countries this household app is likely to meet.
+_IBAN_LENGTH = {
+    **{"AT": 20, "BE": 16, "BG": 22, "CH": 21, "CY": 28, "CZ": 24, "DE": 22, "DK": 18, "EE": 20, "ES": 24},
+    **{"FI": 18, "FR": 27, "GB": 22, "GR": 27, "HR": 21, "HU": 28, "IE": 22, "IT": 27, "LI": 21, "LT": 20},
+    **{"LU": 20, "LV": 21, "MT": 31, "NL": 18, "NO": 15, "PL": 28, "PT": 25, "RO": 24, "SE": 24, "SI": 19},
+    **{"SK": 24, "AE": 23},
+}
+_IBANS = [
+    re.compile(rf"(?i)\b{country}\d{{2}}(?:\s?[A-Z0-9]){{{length - 4}}}\b")
+    for country, length in _IBAN_LENGTH.items()
 ]
 
 
-def clean_text(text, patterns: list[str]) -> str:
+def _is_iban(candidate: str) -> bool:
+    """The ISO 13616 check: moved to the end and read as a number, an IBAN leaves 1 when divided by 97."""
+    compact = re.sub(r"\s", "", candidate).upper()
+    return int("".join(str(int(c, 36)) for c in compact[4:] + compact[:4])) % 97 == 1
+
+
+def strip_ibans(text: str) -> str:
+    """Remove IBANs of any listed country. The check digits must fit, so ordinary words are kept."""
+    for pattern in _IBANS:
+        text = pattern.sub(lambda m: " " if _is_iban(m.group()) else m.group(), text)
+    return text
+
+
+def clean_text(text: object, patterns: list[str]) -> str:
     if not isinstance(text, str):
         return ""
+    text = strip_ibans(text)
     for p in patterns:
         text = re.sub(p, " ", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _norm(text) -> str:
+def _norm(text: object) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
 
 
@@ -45,14 +71,16 @@ def add_fingerprints(df: pd.DataFrame) -> pd.DataFrame:
     """
     base = df.apply(
         lambda r: hashlib.sha1(
-            "|".join([
-                _norm(r["Reference Account"]),
-                str(r["Booking Date"])[:10],
-                f"{float(r['Amount (€)']):.2f}",
-                _norm(r["IBAN"]),
-                _norm(r["Payee"]),
-                _norm(r["Purpose"])[:80],
-            ]).encode()
+            "|".join(
+                [
+                    _norm(r["Reference Account"]),
+                    str(r["Booking Date"])[:10],
+                    f"{float(r['Amount (€)']):.2f}",
+                    _norm(r["IBAN"]),
+                    _norm(r["Payee"]),
+                    _norm(r["Purpose"])[:80],
+                ]
+            ).encode()
         ).hexdigest()[:16],
         axis=1,
     )
@@ -95,7 +123,9 @@ def harmonize(frames: list[pd.DataFrame], config: Config) -> pd.DataFrame:
     for col in COLUMNS:
         if col not in df.columns:
             df[col] = False if col in BOOL_COLUMNS else ""
-    return apply_self_transfers(df[COLUMNS].sort_values(["Booking Date", "tx_id"]).reset_index(drop=True), config)
+    return apply_self_transfers(
+        df[COLUMNS].sort_values(["Booking Date", "tx_id"]).reset_index(drop=True), config
+    )
 
 
 def apply_self_transfers(df: pd.DataFrame, config: Config) -> pd.DataFrame:
@@ -109,13 +139,17 @@ def apply_self_transfers(df: pd.DataFrame, config: Config) -> pd.DataFrame:
     is_self = df["IBAN"].isin(own)
     if owner is not None:
         is_self |= df["Payee"].str.contains(owner, na=False)
-    df.loc[is_self, ["Main Category", "Subcategory", "Categorised By"]] = ["Banking", "Self Transfer", "own-account rule"]
+    df.loc[is_self, ["Main Category", "Subcategory", "Categorised By"]] = [
+        "Banking",
+        "Self Transfer",
+        "own-account rule",
+    ]
     df.loc[is_self, "Internal Transfer"] = True
     return mark_excluded(df)
 
 
 def mark_excluded(df: pd.DataFrame) -> pd.DataFrame:
-    pairs = list(zip(df["Main Category"], df["Subcategory"]))
+    pairs = list(zip(df["Main Category"], df["Subcategory"], strict=True))
     df["Excluded from Disposable Income"] = [p in EXCLUDED_PAIRS for p in pairs]
     df["needs_manual_input"] = (df["Main Category"].fillna("") == "") | (df["Subcategory"].fillna("") == "")
     return df

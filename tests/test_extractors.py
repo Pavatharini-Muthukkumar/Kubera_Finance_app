@@ -3,7 +3,7 @@
 import pandas as pd
 import pytest
 
-from kubera.extractors import barclays, deutsche_bank, detect_bank, dkb, n26
+from kubera.extractors import barclays, detect_bank, deutsche_bank, dkb, n26
 
 OWN = "DE89370400440532013000"
 

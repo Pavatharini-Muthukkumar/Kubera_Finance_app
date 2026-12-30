@@ -19,13 +19,14 @@ _META_KEYS = {"IBAN", "Kontoname", "Kontonummer", "Stand", "Verfügungsrahmen", 
 
 
 def parse_sheet(raw: pd.DataFrame, source: str, config: Config) -> ExtractResult:
-    meta, header_row = {}, None
-    for idx, row in raw.iterrows():
+    meta: dict[str, str] = {}
+    header_row: int | None = None
+    for pos, (_, row) in enumerate(raw.iterrows()):
         key = str(row.iloc[0]).strip()
         if key in _META_KEYS and len(row) > 1:
             meta[key] = str(row.iloc[1]).strip()
         if key == "Referenznummer":
-            header_row = idx
+            header_row = pos  # a position, as iloc below expects
             break
     if header_row is None:
         raise ValueError(f"{source}: no 'Referenznummer' header row found")
@@ -44,9 +45,11 @@ def parse_sheet(raw: pd.DataFrame, source: str, config: Config) -> ExtractResult
             "Payee": desc,
             "IBAN": "",  # card bookings have no counterparty IBAN
             "Purpose": desc,
-            "Transaction Type": "Card Payment" if transaction_type(desc) == "Other" else transaction_type(desc),
+            "Transaction Type": "Card Payment"
+            if transaction_type(desc) == "Other"
+            else transaction_type(desc),
         }
-        for d, a, desc in zip(dates, table["Betrag"], descriptions)
+        for d, a, desc in zip(dates, table["Betrag"], descriptions, strict=True)
         if parse_amount(a) is not None
     ]
 
@@ -61,5 +64,5 @@ def parse_sheet(raw: pd.DataFrame, source: str, config: Config) -> ExtractResult
     return ExtractResult(BANK, iban, df, balance, last_date, warnings)
 
 
-def extract(path, config: Config) -> ExtractResult:
+def extract(path: str | Path, config: Config) -> ExtractResult:
     return parse_sheet(pd.read_excel(path, header=None), source=Path(path).name, config=config)

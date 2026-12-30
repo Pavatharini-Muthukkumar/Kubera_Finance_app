@@ -14,8 +14,8 @@ FREQUENCIES = {
     "Yearly": (365, 20),
 }
 MIN_OCCURRENCES = 3
-MIN_REGULAR_SHARE = 0.75   # share of gaps that must sit inside the band
-MAX_AMOUNT_SPREAD = 0.25   # amounts may vary by 25% around the median (e.g. electricity)
+MIN_REGULAR_SHARE = 0.75  # share of gaps that must sit inside the band
+MAX_AMOUNT_SPREAD = 0.25  # amounts may vary by 25% around the median (e.g. electricity)
 
 
 def _frequency(days: list[float]) -> str:
@@ -30,14 +30,18 @@ def _frequency(days: list[float]) -> str:
         if abs(gaps.median() - period) > max(tol, 0.25 * period):
             continue
         offsets = [d % period for d in days]
-
-        def misses(anchor):
-            return sum(min(abs(o - anchor), period - abs(o - anchor)) > tol for o in offsets)
-
-        best = min(misses(a) for a in offsets)  # the grid that fits most payments
+        # misses of the grid that fits most payments (each payment tried as the grid's anchor)
+        best = min(sum(_off_grid(o, anchor, period, tol) for o in offsets) for anchor in offsets)
         if 1 - best / len(days) >= MIN_REGULAR_SHARE:
             return name
     return ""
+
+
+def _off_grid(offset: float, anchor: float, period: float, tol: float) -> bool:
+    """True if a payment is more than `tol` days from the grid, measured around the cycle
+    (day 29 and day 1 of a 30.4-day cycle are 2.4 days apart, not 28)."""
+    distance = abs(offset - anchor)
+    return min(distance, period - distance) > tol
 
 
 def detect_contracts(df: pd.DataFrame) -> pd.DataFrame:
@@ -49,11 +53,13 @@ def detect_contracts(df: pd.DataFrame) -> pd.DataFrame:
     df["Contract ID"] = ""
     dates = pd.to_datetime(df["Booking Date"], errors="coerce")
     counterparty = df["IBAN"].where(df["IBAN"] != "", df["Payee"].str.lower().str.strip())
-    keys = pd.DataFrame({
-        "account": df["Reference Account"],
-        "party": counterparty,
-        "sign": df["Amount (€)"] > 0,
-    })
+    keys = pd.DataFrame(
+        {
+            "account": df["Reference Account"],
+            "party": counterparty,
+            "sign": df["Amount (€)"] > 0,
+        }
+    )
     for key, group in df.groupby([keys["account"], keys["party"], keys["sign"]]):
         if len(group) < MIN_OCCURRENCES or not key[1]:
             continue
@@ -65,5 +71,7 @@ def detect_contracts(df: pd.DataFrame) -> pd.DataFrame:
         if not freq or (amounts - amounts.median()).abs().max() > MAX_AMOUNT_SPREAD * amounts.median():
             continue
         cid = hashlib.sha1("|".join(map(str, key)).encode()).hexdigest()[:10]
-        df.loc[group.index, ["Contract", "Contract Frequency", "Contract ID"]] = [True, freq, cid]
+        df.loc[group.index, "Contract"] = True
+        df.loc[group.index, "Contract Frequency"] = freq
+        df.loc[group.index, "Contract ID"] = cid
     return df

@@ -12,7 +12,7 @@ import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-
+from typing import Any
 
 # tried in order: an overloaded or retired model hands over to the next
 DEFAULT_GEMINI_MODELS = "gemini-3.8-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
@@ -33,7 +33,7 @@ class Config:
             return self.account_names[iban]
         return f"{bank} …{iban[-4:]}" if iban else bank
 
-    def owner_regex(self) -> re.Pattern | None:
+    def owner_regex(self) -> re.Pattern[str] | None:
         """Matches any of the owner's names, in either word order."""
         variants = []
         for name in self.owner_names:
@@ -46,9 +46,9 @@ class Config:
         return re.compile("|".join(variants), re.I) if variants else None
 
 
-def load_config(path: str | os.PathLike | None = None) -> Config:
+def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     path = Path(path or os.getenv("KUBERA_CONFIG", "kubera.toml"))
-    data: dict = {}
+    data: dict[str, Any] = {}
     if path.exists():
         with open(path, "rb") as f:
             data = tomllib.load(f)

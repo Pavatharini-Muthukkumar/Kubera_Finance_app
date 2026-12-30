@@ -22,11 +22,17 @@ sys.path.insert(0, str(ROOT))  # the demo uses the repo's own kubera package
 from kubera.categorize import gemini_generator  # noqa: E402
 from kubera.config import Config  # noqa: E402
 from kubera.pipeline import run  # noqa: E402
+from kubera.schema import CATEGORIES  # noqa: E402
 
 SAMPLE = ROOT / "examples" / "barclays_demo.xlsx"
-MAX_NEW_TEXTS_PER_UPLOAD = 60   # Gemini texts one upload may use
-DAILY_TEXT_LIMIT = 1500         # across all visitors, so a public demo cannot run up a bill
-SOURCE_LABEL = {"rule": "🔧 rule", "own-account rule": "🔁 own account", "gemini": "✨ Gemini", "": "❔ needs review"}
+MAX_NEW_TEXTS_PER_UPLOAD = 60  # Gemini texts one upload may use
+DAILY_TEXT_LIMIT = 1500  # across all visitors, so a public demo cannot run up a bill
+SOURCE_LABEL = {
+    "rule": "🔧 rule",
+    "own-account rule": "🔁 own account",
+    "gemini": "✨ Gemini",
+    "": "❔ needs review",
+}
 
 st.set_page_config(page_title="Kubera demo", page_icon="💶", layout="wide")
 
@@ -60,7 +66,9 @@ def _spend(n: int) -> None:
     usage[today] = usage.get(today, 0) + n
 
 
-def analyse(name: str, data: bytes, use_gemini: bool, budget: int) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
+def analyse(
+    name: str, data: bytes, use_gemini: bool, budget: int
+) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
     """Run the real pipeline on one file, in a throw-away folder: nothing is kept on the server.
 
     The result is remembered only in this visitor's own session (see below), never in a
@@ -95,14 +103,20 @@ key = _gemini_key()
 if key:
     st.success(f"✨ Gemini is on: up to {MAX_NEW_TEXTS_PER_UPLOAD} new merchant texts per upload.", icon="✨")
 else:
-    st.info("Gemini is off on this server (no API key configured): only rules run, the rest is marked *needs review*.")
+    st.info(
+        "Gemini is off on this server (no API key configured): "
+        "only rules run, the rest is marked *needs review*."
+    )
 
 left, right = st.columns([3, 2])
 with left:
     upload = st.file_uploader(
         "Statement: DKB, N26 or Deutsche Bank PDF, or a Barclays Excel export",
         type=["pdf", "xlsx"],
-        help="Please upload a sample or anonymised statement. Files are processed in memory and deleted right after.",
+        help=(
+            "Please upload a sample or anonymised statement. "
+            "Files are processed in memory and deleted right after."
+        ),
     )
 with right:
     st.write("No statement at hand?")
@@ -149,10 +163,20 @@ c[4].metric("Spending", f"{-spend['Amount (€)'].sum():,.2f} €")
 # ---- the table that answers "how was this categorised?"
 st.subheader("Every booking and who categorised it")
 table = tx.assign(**{"Decided by": decided.map(SOURCE_LABEL)})[
-    ["Booking Date", "Payee", "Amount (€)", "Main Category", "Subcategory", "Decided by", "Contract Frequency"]
+    [
+        "Booking Date",
+        "Payee",
+        "Amount (€)",
+        "Main Category",
+        "Subcategory",
+        "Decided by",
+        "Contract Frequency",
+    ]
 ].rename(columns={"Contract Frequency": "Recurring"})
 st.dataframe(
-    table, hide_index=True, use_container_width=True,
+    table,
+    hide_index=True,
+    use_container_width=True,
     column_config={"Amount (€)": st.column_config.NumberColumn(format="%.2f €")},
 )
 
@@ -161,14 +185,23 @@ with chart_col:
     st.subheader("Spending by category")
     by_cat = (
         spend.assign(cat=spend["Main Category"].replace("", "Uncategorised"))
-        .groupby("cat")["Amount (€)"].sum().abs().sort_values(ascending=False)
+        .groupby("cat")["Amount (€)"]
+        .sum()
+        .abs()
+        .sort_values(ascending=False)
     )
     st.bar_chart(by_cat, horizontal=True, x_label="€", y_label="")
 with contract_col:
     st.subheader("Recurring payments found")
-    contracts = tx[tx["Contract"]].groupby("Contract ID").agg(
-        Payee=("Payee", "first"), Frequency=("Contract Frequency", "first"),
-        Amount=("Amount (€)", lambda a: f"{abs(a.median()):.2f} €"), Times=("Payee", "size"),
+    contracts = (
+        tx[tx["Contract"]]
+        .groupby("Contract ID")
+        .agg(
+            Payee=("Payee", "first"),
+            Frequency=("Contract Frequency", "first"),
+            Amount=("Amount (€)", lambda a: f"{abs(a.median()):.2f} €"),
+            Times=("Payee", "size"),
+        )
     )
     if contracts.empty:
         st.caption("None in this statement (a payment needs at least 3 regular occurrences).")
@@ -181,13 +214,14 @@ st.download_button(
 
 with st.expander("How does the hybrid decide?"):
     st.markdown(
-        """
+        f"""
 1. **Own-account rule.** Money moved between the owner's own accounts is a self transfer and excluded
    from spending. (Configured per user, so it is off in this demo.)
 2. **Merchant rules.** About 30 patterns for unmistakable German merchants (REWE, dm, Deutsche Bahn,
    Netflix …). Free, instant, and the same answer every time.
 3. **Gemini.** Every other text, ~40 per request, with the answer checked against a fixed table of
-   14 categories and 58 subcategories. An answer outside the table is rejected and the booking is
+   {len(CATEGORIES)} categories and {sum(map(len, CATEGORIES.values()))} subcategories.
+   An answer outside the table is rejected and the booking is
    marked *needs review*, never guessed.
 
 The rules are audited against Gemini with `kubera audit-rules`, which reports how often both agree.

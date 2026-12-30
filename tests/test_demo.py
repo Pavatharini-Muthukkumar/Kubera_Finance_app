@@ -27,7 +27,7 @@ def test_demo_without_a_key_runs_rules_only(monkeypatch):
     at = _sample(AppTest.from_file(APP, default_timeout=60))
     m = _metrics(at)
     assert m["Bookings"] == "15"
-    assert m["🔧 By rule"] == "9" and m["✨ By Gemini"] == "0" and m["❔ Needs review"] == "6"
+    assert m["🔧 By rule"] == "10" and m["✨ By Gemini"] == "0" and m["❔ Needs review"] == "5"
     assert any("Gemini is off" in i.value for i in at.info)
 
 
@@ -39,16 +39,21 @@ def test_demo_with_gemini_labels_the_rows_it_decided(monkeypatch):
         def generate(prompt):
             calls.append(prompt)
             items = prompt.split("Transactions (id: text):\n")[1].split("\n\n")[0].splitlines()
-            return json.dumps([{"id": int(line.split(": ", 1)[0]), "main_category": "Health",
-                                "subcategory": "Pharmacy"} for line in items])
+            return json.dumps(
+                [
+                    {"id": int(line.split(": ", 1)[0]), "main_category": "Health", "subcategory": "Pharmacy"}
+                    for line in items
+                ]
+            )
+
         return generate
 
     monkeypatch.setattr("kubera.categorize.gemini_generator", fake_generator)
     at = _sample(AppTest.from_file(APP, default_timeout=60))
     m = _metrics(at)
-    assert m["✨ By Gemini"] == "6" and m["❔ Needs review"] == "0"
-    assert len(calls) == 1                       # six texts, one batch
-    assert "REWE" not in calls[0]                # rule-decided merchants never reach Gemini
+    assert m["✨ By Gemini"] == "5" and m["❔ Needs review"] == "0"
+    assert len(calls) == 1  # five texts, one batch
+    assert "REWE" not in calls[0]  # rule-decided merchants never reach Gemini
 
-    at.run()                                     # a redraw must not call Gemini again
+    at.run()  # a redraw must not call Gemini again
     assert len(calls) == 1

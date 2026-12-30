@@ -6,8 +6,8 @@ import json
 import logging
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 import pandas as pd
 
@@ -56,15 +56,21 @@ def gemini_generator(model: str, timeout_s: int = 25, deadline_s: int = 60) -> G
     from google.genai import errors, types
 
     models = [m.strip() for m in model.split(",") if m.strip()]
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options=types.HttpOptions(timeout=timeout_s * 1000))
+    client = genai.Client(
+        api_key=os.environ["GEMINI_API_KEY"], http_options=types.HttpOptions(timeout=timeout_s * 1000)
+    )
+
     def config(thinking: types.ThinkingConfig | None) -> types.GenerateContentConfig:
-        return types.GenerateContentConfig(response_mime_type="application/json", temperature=0, thinking_config=thinking)
+        return types.GenerateContentConfig(
+            response_mime_type="application/json", temperature=0, thinking_config=thinking
+        )
 
     # picking a label needs no reasoning: thinking off; models that refuse "off" get the
-    # lowest level they accept, and a model that rejects both gets its default
+    # lowest level they accept, and a model that rejects all of them gets its default
     configs = [
         config(types.ThinkingConfig(thinking_budget=0)),
         config(types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL)),
+        config(types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)),
         config(None),
     ]
     first_config: dict[str, int] = {}  # model -> first setting it accepted
@@ -73,10 +79,14 @@ def gemini_generator(model: str, timeout_s: int = 25, deadline_s: int = 60) -> G
         for k in range(first_config.get(name, 0), len(configs)):
             try:
                 text = client.models.generate_content(model=name, contents=prompt, config=configs[k]).text
+                if text is None:  # blocked or empty answer: this model failed, try the next one
+                    raise ValueError(f"Gemini model {name} returned no text")
                 first_config[name] = k
                 return text
             except errors.ClientError as e:
-                if e.code != 400 or "think" not in str(e).lower() or k == len(configs) - 1:
+                # a refused setting is a 400 that need not mention thinking ("Request contains an
+                # invalid argument"), so only a bad key, which is also a 400, stops here
+                if e.code != 400 or "api key" in str(e).lower() or k == len(configs) - 1:
                     raise
         raise AssertionError("unreachable")
 
@@ -116,7 +126,7 @@ class CategoryCache:
     def key(text: str) -> str:
         return " ".join(text.lower().split())
 
-    def get(self, text: str):
+    def get(self, text: str) -> list[str] | None:
         return self.data.get(self.key(text))
 
     def put(self, text: str, main: str, sub: str) -> None:
@@ -149,7 +159,9 @@ def _ask(
                 if not 0 <= i < len(texts):
                     continue
                 if main and not is_valid_category(main, sub):
-                    log.warning("Gemini answered %r -> %r for %r: not in the category table", main, sub, texts[i])
+                    log.warning(
+                        "Gemini answered %r -> %r for %r: not in the category table", main, sub, texts[i]
+                    )
                     if rejected is not None:
                         rejected.append(f"{texts[i]}: {main} -> {sub}")
                     main, sub = "", ""
@@ -160,7 +172,7 @@ def _ask(
         except Exception as e:  # malformed JSON, flaky network
             if attempt == retries - 1:
                 raise
-            wait = 2 ** attempt * 2
+            wait = 2**attempt * 2
             log.warning("Gemini batch failed (%s); retry %d/%d in %ds", e, attempt + 1, retries, wait)
             time.sleep(wait)
     return {}
@@ -208,11 +220,11 @@ def categorize(
     if "Categorised By" not in df:
         df["Categorised By"] = ""
 
-    def open_rows():
+    def open_rows() -> pd.Index:
         return df.index[df["Main Category"].fillna("") == ""]
 
     for idx in open_rows():
-        hit = rules.match(df.at[idx, "text"])
+        hit = rules.match(str(df.at[idx, "text"]))
         if hit:
             df.loc[idx, ["Main Category", "Subcategory", "Categorised By"]] = [*hit, "rule"]
 
@@ -220,7 +232,9 @@ def categorize(
     texts = sorted({t for t in df.loc[open_rows(), "text"] if t and cache.get(t) is None})
     if max_new_texts is not None:
         texts = texts[:max_new_texts]
-    calls, errors, rejected = 0, [], []
+    calls = 0
+    errors: list[str] = []
+    rejected: list[str] = []
     if generate is not None and texts:
         answers, calls = _ask_all(generate, texts, config.gemini_batch_size, errors, rejected)
         for text, pair in answers.items():  # unanswered texts stay uncached and are retried next run
@@ -228,7 +242,7 @@ def categorize(
         cache.save()
 
     for idx in open_rows():
-        cached = cache.get(df.at[idx, "text"] or "")
+        cached = cache.get(str(df.at[idx, "text"] or ""))
         if cached:
             source = "gemini" if any(cached) else ""  # Gemini looked and found no fitting category
             df.loc[idx, ["Main Category", "Subcategory", "Categorised By"]] = [*cached, source]
@@ -253,11 +267,14 @@ def rule_agreement(df: pd.DataFrame, config: Config, generate: Generate) -> pd.D
     rows = []
     for text in texts:
         rule = rules.match(text)
+        assert rule is not None  # every text here was decided by a rule
         model = answers.get(text)
-        rows.append({
-            "text": text,
-            "rule": " → ".join(rule),
-            "gemini": " → ".join(model) if model and any(model) else "(no answer)",
-            "agree": model == rule,
-        })
+        rows.append(
+            {
+                "text": text,
+                "rule": " → ".join(rule),
+                "gemini": " → ".join(model) if model and any(model) else "(no answer)",
+                "agree": model == rule,
+            }
+        )
     return pd.DataFrame(rows, columns=["text", "rule", "gemini", "agree"])

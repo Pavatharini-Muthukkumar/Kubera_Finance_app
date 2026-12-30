@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+from typing import Any
 
 import pandas as pd
 
@@ -12,14 +13,15 @@ log = logging.getLogger(__name__)
 CHUNK = 500
 
 
-def _records(df: pd.DataFrame) -> list[dict]:
+def _records(df: pd.DataFrame) -> list[dict[str, Any]]:
     """JSON-safe dicts: NaN/NaT -> None, numpy scalars -> Python."""
-    def clean(v):
+
+    def clean(v: Any) -> Any:
         if v is None or v is pd.NA or v is pd.NaT or (isinstance(v, float) and math.isnan(v)):
             return None
         return v.item() if hasattr(v, "item") else v  # numpy scalar -> Python
 
-    return [{k: clean(v) for k, v in row.items()} for row in df.astype(object).to_dict(orient="records")]
+    return [{str(k): clean(v) for k, v in row.items()} for row in df.astype(object).to_dict(orient="records")]
 
 
 def typed(tx: pd.DataFrame) -> pd.DataFrame:
@@ -35,7 +37,7 @@ def typed(tx: pd.DataFrame) -> pd.DataFrame:
     return tx
 
 
-def client():
+def client() -> Any:
     from supabase import create_client
 
     url, key = os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_KEY")
@@ -44,7 +46,7 @@ def client():
     return create_client(url, key)
 
 
-def upload(transactions: pd.DataFrame, accounts: pd.DataFrame, sb=None) -> None:
+def upload(transactions: pd.DataFrame, accounts: pd.DataFrame, sb: Any = None) -> None:
     sb = sb or client()
     tx = typed(transactions)
     tx["Booking Date"] = tx["Booking Date"].replace("", None)
