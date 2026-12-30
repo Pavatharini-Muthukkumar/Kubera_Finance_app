@@ -439,3 +439,28 @@ def test_generic_invalid_argument_tries_the_next_thinking_setting(monkeypatch):
     assert levels == [None, types.ThinkingLevel.MINIMAL, types.ThinkingLevel.LOW]
     generate("p")
     assert levels[3:] == [types.ThinkingLevel.LOW]  # remembered
+
+
+@pytest.mark.parametrize(
+    "iban",
+    [
+        "DE89370400440532013000",
+        "DE89 3704 0044 0532 0130 00",
+        "de89 3704 0044 0532 0130 00",
+        "GB82 WEST 1234 5698 7654 32",
+        "GB82WEST12345698765432",
+        "AT61 1904 3002 3457 3201",
+        "FR14 2004 1010 0505 0001 3M02 606",
+    ],
+)
+def test_ibans_never_stay_in_the_text_sent_to_gemini(iban):
+    from kubera.transform import BASE_NOISE, clean_text
+
+    assert clean_text(f"Miete {iban} REWE Markt", BASE_NOISE) == "Miete REWE Markt"
+
+
+def test_ordinary_words_that_look_a_little_like_an_iban_are_kept():
+    from kubera.transform import BASE_NOISE, clean_text
+
+    for text in ("NO12 STRASSE MUENCHEN NORD", "Ref AT61 1904 3002", "GB82 WEST 1234 5698 7654 33 Shop"):
+        assert clean_text(text, BASE_NOISE) == text  # too short, or the IBAN check digits do not fit
