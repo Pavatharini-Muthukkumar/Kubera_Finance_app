@@ -119,7 +119,7 @@ def opens(data: bytes, password: str) -> bool:
 
 def unlock(name: str, data: bytes, known: list[str]) -> str | None:
     """A password that opens this file: one that worked before, or a new one typed by the owner."""
-    for password in known:
+    for password in ["", *known]:  # "": locked only against editing (owner password), anyone may read
         if opens(data, password):
             return password
     for _ in range(3):

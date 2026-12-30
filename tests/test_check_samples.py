@@ -181,3 +181,16 @@ def test_real_parser_refuses_a_pdf_that_is_not_a_statement(checker: ModuleType) 
     with pytest.raises(StatementError, match="not an HDFC savings statement"):
         checker.parse_file("hdfc", pdf(), None)
     assert checker.is_locked(pdf("X")) and not checker.is_locked(pdf()) and not checker.is_locked(b"text")
+
+
+def test_a_pdf_locked_only_against_editing_opens_without_asking(
+    checker: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.encrypt(user_password="", owner_password="owner-only", algorithm="RC4-128")
+    buf = BytesIO()
+    writer.write(buf)
+    prompts = typed(monkeypatch, checker, [])
+    assert checker.unlock("edit-locked.pdf", buf.getvalue(), []) == ""
+    assert prompts == []  # nothing to type: anyone may read it
