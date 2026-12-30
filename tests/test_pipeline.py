@@ -383,3 +383,24 @@ def test_bad_key_is_not_retried(monkeypatch):
     with pytest.raises(GeminiUnavailable):
         _ask(gemini_generator("a, b"), ["x"])
     assert asked == ["a"]  # no fallback, no retry: one call, instant error
+
+
+def test_empty_gemini_answer_tries_the_next_model_and_says_why(monkeypatch):
+    from google import genai
+
+    from kubera import categorize
+    from kubera.categorize import GeminiUnavailable, _ask, gemini_generator
+
+    asked = []
+
+    class Models:
+        def generate_content(self, model, contents, config):
+            asked.append(model)
+            return type("R", (), {"text": None})()  # what the library gives for a blocked answer
+
+    monkeypatch.setattr(genai, "Client", lambda **kw: type("C", (), {"models": Models()})())
+    monkeypatch.setattr(categorize.time, "sleep", lambda s: None)
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    with pytest.raises(GeminiUnavailable, match="no text"):
+        _ask(gemini_generator("a, b"), ["x"])
+    assert asked == ["a", "b"]  # each model once, no blind retries

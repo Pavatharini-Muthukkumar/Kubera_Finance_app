@@ -78,6 +78,8 @@ def gemini_generator(model: str, timeout_s: int = 25, deadline_s: int = 60) -> G
         for k in range(first_config.get(name, 0), len(configs)):
             try:
                 text = client.models.generate_content(model=name, contents=prompt, config=configs[k]).text
+                if text is None:  # blocked or empty answer: this model failed, try the next one
+                    raise ValueError(f"Gemini model {name} returned no text")
                 first_config[name] = k
                 return text
             except errors.ClientError as e:
