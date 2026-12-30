@@ -464,3 +464,19 @@ def test_ordinary_words_that_look_a_little_like_an_iban_are_kept():
 
     for text in ("NO12 STRASSE MUENCHEN NORD", "Ref AT61 1904 3002", "GB82 WEST 1234 5698 7654 33 Shop"):
         assert clean_text(text, BASE_NOISE) == text  # too short, or the IBAN check digits do not fit
+
+
+def test_paying_the_card_bill_is_not_income_but_a_shop_refund_is_left_alone(config):
+    # one's own money moving onto the card; Gemini had called it "Income, Refunds" (+250 EUR income)
+    rows = [
+        {"Booking Date": "2025-05-15", "Amount (€)": 250.0, "Payee": text, "IBAN": "", "Purpose": text}
+        for text in ("Gutschrift Zahlung", "Per Lastschrift dankend erhalten", "Gutschrift Zalando")
+    ]
+    rows.append({**rows[0], "Payee": "Max Muster"})  # a transfer from a person that uses the same words
+    df = harmonize([to_frame(rows, iban="DE1", account_name="Card", source="c.xlsx")], config)
+    out = categorize(df, config, None).set_index("text")
+    for text in ("Gutschrift Zahlung", "Per Lastschrift dankend erhalten"):
+        assert out.loc[text, "Subcategory"] == "Credit Card Statement"
+        assert out.loc[text, "Excluded from Disposable Income"]
+    assert out.loc["Gutschrift Zalando", "Subcategory"] != "Credit Card Statement"
+    assert out.loc["Max Muster Gutschrift Zahlung", "Main Category"] == ""

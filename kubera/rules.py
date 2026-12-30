@@ -13,6 +13,9 @@ from kubera.schema import is_valid_category
 
 # (regex on the cleaned booking text, main category, subcategory). First match wins.
 RULES: list[tuple[str, str, str]] = [
+    # paying the card bill, as Barclays and easybank print it: the whole text, so a shop refund
+    # ("Gutschrift Zalando") or a transfer from a person is not caught
+    (r"^(gutschrift zahlung|per lastschrift dankend erhalten)$", "Banking", "Credit Card Statement"),
     (r"\b(rewe|edeka|aldi|lidl|netto|penny|kaufland|norma|tegut|globus)\b", "Groceries", "Supermarket"),
     (r"\b(dm-drogerie|dm drogerie|rossmann|müller drogerie)\b|^dm\b", "Groceries", "Drugstore"),
     (r"\b(asia markt|indian store|türkischer markt)\b", "Groceries", "International Grocery"),

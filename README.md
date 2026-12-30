@@ -24,7 +24,7 @@ follows one rule: **exact code reads the numbers, and a language model only ever
 
 ![Kubera demo](docs/demo.png)
 *The [live demo](https://kuberafinanceapp.streamlit.app/) on its synthetic sample, here without an
-API key: merchant rules decide 9 of 15 bookings and 6 wait for review. The free server sleeps when
+API key: rules decide 10 of 15 bookings and 5 wait for review. The free server sleeps when
 nobody visits; if it does, press the wake-up button and give it about a minute.*
 
 ## Engineering highlights
@@ -131,9 +131,9 @@ kubera run --input examples --out out --no-llm
 15 transactions -> out/transactions.csv
   duplicates dropped:   0
   self transfers:       0
-  categorised by:       rule 9, needs review 6
+  categorised by:       rule 10, needs review 5
   recurring contracts:  1
-  need manual category: 6 -> out/needs_review.csv
+  need manual category: 5 -> out/needs_review.csv
   accounts with balance: 1 -> out/accounts.csv
 ```
 
