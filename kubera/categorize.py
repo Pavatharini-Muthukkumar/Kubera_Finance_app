@@ -66,10 +66,11 @@ def gemini_generator(model: str, timeout_s: int = 25, deadline_s: int = 60) -> G
         )
 
     # picking a label needs no reasoning: thinking off; models that refuse "off" get the
-    # lowest level they accept, and a model that rejects both gets its default
+    # lowest level they accept, and a model that rejects all of them gets its default
     configs = [
         config(types.ThinkingConfig(thinking_budget=0)),
         config(types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL)),
+        config(types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)),
         config(None),
     ]
     first_config: dict[str, int] = {}  # model -> first setting it accepted
@@ -83,7 +84,9 @@ def gemini_generator(model: str, timeout_s: int = 25, deadline_s: int = 60) -> G
                 first_config[name] = k
                 return text
             except errors.ClientError as e:
-                if e.code != 400 or "think" not in str(e).lower() or k == len(configs) - 1:
+                # a refused setting is a 400 that need not mention thinking ("Request contains an
+                # invalid argument"), so only a bad key, which is also a 400, stops here
+                if e.code != 400 or "api key" in str(e).lower() or k == len(configs) - 1:
                     raise
         raise AssertionError("unreachable")
 

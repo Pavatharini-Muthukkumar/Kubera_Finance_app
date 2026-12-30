@@ -359,10 +359,10 @@ def test_overloaded_model_falls_back_to_the_next_at_once(monkeypatch):
     monkeypatch.setattr(genai, "Client", lambda **kw: type("C", (), {"models": Models()})())
     monkeypatch.setenv("GEMINI_API_KEY", "test")
     generate = gemini_generator("busy, spare")
-    # 'spare' refuses thinking-off and minimal, so it is asked a third time with its default
-    assert generate("p") == "[]" and asked == ["busy", "spare", "spare", "spare"]
+    # 'spare' refuses thinking-off, minimal and low, so it is asked a fourth time with its default
+    assert generate("p") == "[]" and asked == ["busy", *["spare"] * 4]
     generate("p")
-    assert asked[4:] == ["spare"]  # remembered: the working model and setting go straight first
+    assert asked[5:] == ["spare"]  # remembered: the working model and setting go straight first
 
 
 def test_bad_key_is_not_retried(monkeypatch):
@@ -404,3 +404,38 @@ def test_empty_gemini_answer_tries_the_next_model_and_says_why(monkeypatch):
     with pytest.raises(GeminiUnavailable, match="no text"):
         _ask(gemini_generator("a, b"), ["x"])
     assert asked == ["a", "b"]  # each model once, no blind retries
+
+
+def test_generic_invalid_argument_tries_the_next_thinking_setting(monkeypatch):
+    # seen on the live demo: the 400 for a refused thinking setting does not mention thinking at all
+    from google import genai
+    from google.genai import errors, types
+
+    from kubera.categorize import gemini_generator
+
+    levels = []
+
+    class Models:
+        def generate_content(self, model, contents, config):
+            level = config.thinking_config.thinking_level if config.thinking_config else "default"
+            levels.append(level)
+            if level != types.ThinkingLevel.LOW:  # a model without "off" and without "minimal"
+                raise errors.ClientError(
+                    400,
+                    {
+                        "error": {
+                            "code": 400,
+                            "message": "Request contains an invalid argument.",
+                            "status": "INVALID_ARGUMENT",
+                        }
+                    },
+                )
+            return type("R", (), {"text": "[]"})()
+
+    monkeypatch.setattr(genai, "Client", lambda **kw: type("C", (), {"models": Models()})())
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    generate = gemini_generator("only-low")
+    assert generate("p") == "[]"
+    assert levels == [None, types.ThinkingLevel.MINIMAL, types.ThinkingLevel.LOW]
+    generate("p")
+    assert levels[3:] == [types.ThinkingLevel.LOW]  # remembered
