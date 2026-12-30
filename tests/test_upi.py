@@ -47,3 +47,8 @@ def test_line_break_right_before_value_dt() -> None:
 def test_not_upi() -> None:
     assert split_hdfc_upi("NEFT DR-HDFC0000001-SOMEONE-NETBANK") is None
     assert split_hdfc_upi("UPI-but-no-address-123") is None
+
+
+def test_impossible_value_date_keeps_the_other_fields() -> None:
+    fields = split_hdfc_upi("UPI-SHOP-shop@ybl-HDFC0001234-123456789012-UPI Value Dt 31/02/2026 Ref 1")
+    assert fields is not None and fields.vpa == "shop@ybl" and fields.value_date is None

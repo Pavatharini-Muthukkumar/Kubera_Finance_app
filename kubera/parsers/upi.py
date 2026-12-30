@@ -34,12 +34,22 @@ def split_hdfc_upi(text: str) -> UpiFields | None:
     m = _HDFC.match(text.strip())
     if not m:
         return None
-    vdate = m.group("vdate")
     return UpiFields(
         payee=m.group("payee").strip(),
         vpa=m.group("vpa"),
         ifsc=m.group("ifsc"),
         ref=m.group("ref"),
         remark=(m.group("remark") or "").strip(),
-        value_date=datetime.strptime(vdate, "%d/%m/%Y").date() if vdate else None,
+        value_date=_date_or_none(m.group("vdate")),
     )
+
+
+def _date_or_none(text: str | None) -> date | None:
+    """The value date, or None if absent or impossible (e.g. 31/02): it is extra information only;
+    the booking date comes from the statement's date column and is proven by the balance check."""
+    if not text:
+        return None
+    try:
+        return datetime.strptime(text, "%d/%m/%Y").date()
+    except ValueError:
+        return None
