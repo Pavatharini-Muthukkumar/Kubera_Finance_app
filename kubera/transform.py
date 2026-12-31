@@ -153,10 +153,13 @@ def apply_self_transfers(df: pd.DataFrame, config: Config) -> pd.DataFrame:
     own = config.owner_ibans | set(df["Reference Account"].unique()) - {""}
     owner = config.owner_regex()
     is_self = df["IBAN"].isin(own)
+    # ICICI prints transfers between the holder's own accounts as "INF/INFT/<reference>/Self"
+    is_self |= (df["Currency"] == "INR") & df["Payee"].str.contains(r"^\w{3}/INFT/.*/\s*Self\s*$", case=False)
     if owner is not None:
         # a bill can carry the owner's name as its reference: paid to an organisation or collected by
         # direct debit, it is real spending
         bill = df["Payee"].map(is_organisation) | (df["Transaction Type"] == "SEPA Direct Debit")
+        bill |= df["Payee"].str.startswith("SID-TD")  # Axis: into a fixed deposit, that is saving
         is_self |= df["Payee"].str.contains(owner, na=False) & ~bill
     df.loc[is_self, ["Main Category", "Subcategory", "Categorised By"]] = [
         "Banking",

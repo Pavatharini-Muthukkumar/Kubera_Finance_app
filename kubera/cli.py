@@ -89,8 +89,10 @@ def _review(args: argparse.Namespace) -> int:
 def _month(args: argparse.Namespace) -> int:
     from kubera.answers import month_totals
     from kubera.book import SYMBOLS, load_book
+    from kubera.transfers import month_transfers, own_transfers
 
-    book = load_book(Path(args.out), load_config(args.config))
+    config = load_config(args.config)
+    book = load_book(Path(args.out), config)
     for currency, rows in book.groupby("Currency"):
         symbol = SYMBOLS.get(str(currency), str(currency))
         totals, still_open = month_totals(rows, args.month)
@@ -103,6 +105,10 @@ def _month(args: argparse.Namespace) -> int:
             print(
                 f"  {'No category yet':<36}{still_open:>14,.2f} {symbol}  (so a total above may be too low)"
             )
+    for r in month_transfers(own_transfers(book, config), args.month).to_dict("records"):
+        symbol = SYMBOLS.get(r["Currency"], r["Currency"])
+        who = f"{r['From']} to {r['To']}"
+        print(f"\nMoved, not spent: {who}  {r['Amount']:,.2f} {symbol} ({r['Transfers']} transfers)")
     return 0
 
 

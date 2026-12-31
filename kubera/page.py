@@ -10,7 +10,8 @@ import streamlit as st
 
 from kubera.answers import Answers, month_totals, name_key, parse_choice, questions, title
 from kubera.book import SYMBOLS, load_book
-from kubera.config import load_config
+from kubera.config import Config, load_config
+from kubera.transfers import month_transfers, own_transfers
 
 SHOWN = 10  # questions at a time
 ALWAYS, ONCE = "Always for this name", "Only these payments"
@@ -85,7 +86,27 @@ def sort_tab(book: pd.DataFrame, answers: Answers) -> None:
         st.caption(f"{len(asked) - SHOWN} more appear as you save these.")
 
 
-def month_tab(book: pd.DataFrame) -> None:
+def transfers_part(book: pd.DataFrame, config: Config, month: str) -> None:
+    moved = own_transfers(book, config)
+    summary = month_transfers(moved, month)
+    if summary.empty:
+        return
+    st.subheader("Moved between your own accounts")
+    st.caption("Not spending. A transfer that is in two statements counts once.")
+    summary["Amount"] = [money(a, c) for a, c in zip(summary["Amount"], summary["Currency"], strict=True)]
+    st.dataframe(summary[["From", "To", "Amount", "Transfers"]], hide_index=True)
+    if "?" in {*summary["From"], *summary["To"]}:
+        st.caption(
+            '"?": Kubera does not know this person or whose account it is. "Show each transfer" has the name '
+            "the bank printed; add it to kubera.toml under [[person]]."
+        )
+    with st.expander("Show each transfer"):
+        rows = moved[moved["Month"] == month].copy()
+        rows["Amount"] = [money(a, c) for a, c in zip(rows["Amount"], rows["Currency"], strict=True)]
+        st.dataframe(rows.drop(columns=["Month", "Currency"]), hide_index=True)
+
+
+def month_tab(book: pd.DataFrame, config: Config) -> None:
     month = st.selectbox("Month", sorted(book["Month"].unique(), reverse=True), key="month")
     for currency in sorted(book.loc[book["Month"] == month, "Currency"].unique()):
         rows = book[book["Currency"] == currency]
@@ -108,6 +129,7 @@ def month_tab(book: pd.DataFrame) -> None:
         if picked:
             name = rows["Main Category"] + " > " + rows["Subcategory"]
             payments(rows[(rows["Month"] == month) & (name == picked)])
+    transfers_part(book, config, str(month))
 
 
 def answers_tab(book: pd.DataFrame, answers: Answers) -> None:
@@ -144,7 +166,7 @@ def main(out: Path) -> None:
     with sort:
         sort_tab(book, answers)
     with month:
-        month_tab(book)
+        month_tab(book, config)
     with mine:
         answers_tab(book, answers)
 

@@ -117,3 +117,12 @@ def test_page_command_listens_on_this_computer_only(monkeypatch: pytest.MonkeyPa
     assert "--server.address=127.0.0.1" in calls[0] and "--browser.gatherUsageStats=false" in calls[0]
     assert "--client.toolbarMode=viewer" in calls[0]  # no "Deploy" button
     assert calls[0][-2:] == ["--", "somewhere"]
+
+
+def test_month_shows_who_sent_what_to_whom(folder: Path) -> None:
+    Path("kubera.toml").write_text(
+        '[[person]]\nname = "Driver A"\n[[person]]\nname = "Jane Doe"\naccounts = ["HDFC", "ICICI", "DE"]\n',
+        encoding="utf-8",
+    )
+    tables = [d.value for d in page().dataframe if "From" in d.value]
+    assert tables[0]["To"].tolist() == ["Driver A"] and tables[0]["Amount"].tolist() == ["180.00 ₹"]
