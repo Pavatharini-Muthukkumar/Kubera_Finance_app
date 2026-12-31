@@ -70,6 +70,17 @@ def test_deutsche_bank_amounts_over_a_thousand_and_single_date_suffix(config):
     assert r.balance == 3210.44
 
 
+def test_barclays_export_with_two_date_columns(config):
+    raw = pd.DataFrame(
+        [
+            ["Referenznummer", "Buchungsdatum", "Buchungsdatum", "Betrag", "Beschreibung"],
+            ["R1", "10.06.2025", "11.06.2025", "-49,99 €", "AMAZON EU"],
+        ]
+    )
+    df = barclays.parse_sheet(raw, "barclays.xlsx", config).transactions
+    assert df["Booking Date"].tolist() == ["2025-06-10"] and df["Payee"].tolist() == ["AMAZON EU"]
+
+
 def test_barclays_sheet_never_uses_credit_limit_as_balance(config):
     raw = pd.DataFrame(
         [

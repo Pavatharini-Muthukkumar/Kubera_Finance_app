@@ -33,6 +33,7 @@ def parse_sheet(raw: pd.DataFrame, source: str, config: Config) -> ExtractResult
 
     table = raw.iloc[header_row + 1 :].copy()
     table.columns = [str(c).strip() for c in raw.iloc[header_row]]
+    table = table.loc[:, ~table.columns.duplicated()]  # real exports have "Buchungsdatum" twice
     table = table.dropna(how="all")
 
     iban = meta.get("IBAN", "").replace(" ", "").upper()
