@@ -20,7 +20,7 @@ DKB = [
     "IBAN DE44500105175407324931",
     "03.05.2025 Lastschrift -54,90 Energie Nord Abschlag",
     "05.05.2025 Gutschrift 20,00 Ben Example Danke",
-    "06.05.2025 Überweisung -80,00 Holzbau Muster GmbH Regal",
+    "06.05.2025 Überweisung -80,00 Holzbau Muster GmbH Kleinteile",
     "07.05.2025 Kartenzahlung -12,30 Buchladen am Markt",
     "08.05.2025 Dauerauftrag -700,00 Carla Example Miete",
     "09.06.2025 Überweisung -30,00 Anna Example Tierarzt",
@@ -148,3 +148,46 @@ def test_own_name_without_a_space_is_a_self_transfer(config: Config) -> None:
 
 def test_empty_table(config: Config) -> None:
     assert is_private(book(config).iloc[:0]).empty
+
+
+COMPANY = [
+    *DKB[:2],
+    "03.05.2025 Überweisung -80,00 Holzbau Muster GmbH Regal",
+    "04.05.2025 Gutschrift 120,00 Holzbau Muster GmbH Erstattung Reisekosten",
+    "05.05.2025 Gutschrift 40,00 Holzbau Muster GmbH Danke",
+    "06.05.2025 Überweisung -15,00 Holzbau Muster GmbH Kleinteile",
+    "08.05.2025 Gutschrift 90,00 FINANZKASSEMUSTERSTADT",
+    "07.05.2025 Überweisung -20,00 Regal Muster GmbH Kleinteile",
+]
+
+
+def company_book(config: Config) -> pd.DataFrame:
+    return harmonize([dkb.parse_lines(COMPANY, "a", config).transactions], config)
+
+
+def test_clear_purpose_of_a_company_transfer_is_read_here(config: Config) -> None:
+    prompts: list[str] = []
+    out = categorize(company_book(config), config, spy(prompts)).set_index("Amount (€)")
+    assert out.at[-80.0, "Subcategory"] == "Furniture" and out.at[-80.0, "Categorised By"] == "note"
+    assert out.at[120.0, "Subcategory"] == "Refunds" and out.at[120.0, "Categorised By"] == "note"
+    assert out.at[90.0, "Subcategory"] == "Taxes"
+    assert out.at[40.0, "needs_manual_input"]  # why it paid is not in its name: ask, never guess
+    assert out.at[-15.0, "Categorised By"] == "gemini"
+    assert out.at[-20.0, "Categorised By"] == "gemini"  # "Regal" in the company's own name proves nothing
+    for word in ("Erstattung", "Danke", "Kleinteile"):
+        assert word not in prompts[0]
+
+
+def test_answer_for_money_from_a_company_does_not_touch_what_is_bought_there(config: Config) -> None:
+    lines = [
+        *DKB[:2],
+        "05.05.2025 Gutschrift 40,00 Holzbau Muster GmbH",
+        "06.05.2025 Überweisung -15,00 Holzbau Muster GmbH",
+    ]
+    df = harmonize([dkb.parse_lines(lines, "a", config).transactions], config)
+    out = categorize(df, config)
+    keys = {float(g["Amount (€)"].iloc[0]): key for _, key, g in questions(out)}
+    Answers(config).learn("names", keys[40.0], ("Income", "Other Income"))
+    again = categorize(df, config).set_index("Amount (€)")
+    assert again.at[40.0, "Subcategory"] == "Other Income"
+    assert again.at[-15.0, "needs_manual_input"]

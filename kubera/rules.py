@@ -113,6 +113,21 @@ NOTES_DE: list[tuple[str, str, str]] = [
 ]
 
 
+# Words after a company's name in a transfer. The model never sees them, because they can name a person.
+PURPOSE_PAID: list[tuple[str, str, str]] = [
+    (r"\b(regale?|möbel\w*|kleiderschrank|sofa|matratze)\b", "Housing", "Furniture"),
+    (r"\b(renovierung\w*|malerarbeiten)\b", "Housing", "Renovation"),
+    (r"\b(hotel\w*|ferienwohnung)\b", "Leisure", "Travel"),
+    (r"\b(nachhilfe|deutschkurs|sprachkurs)\b", "Lifestyle", "Education"),
+]
+# Money that comes in from a company. Here its name counts too: a tax office or a shop pays back.
+PURPOSE_RECEIVED: list[tuple[str, str, str]] = [
+    (r"\b(\w*erstattung|reisekosten\w*|fahrtkosten\w*|rückzahlung)\b", "Income", "Refunds"),
+    (r"\b(amazon\w*|zalando\w*)\b", "Income", "Refunds"),
+    (r"\b\w*finanzkasse\w*", "Government", "Taxes"),  # as for "Finanzamt" above
+]
+
+
 def _compile(table: list[tuple[str, str, str]]) -> list[tuple[re.Pattern[str], str, str]]:
     assert all(is_valid_category(m, s) for _, m, s in table), "rule outside the category table"
     return [(re.compile(p, re.I), m, s) for p, m, s in table]
@@ -122,11 +137,21 @@ _COMPILED = _compile(RULES)
 _COMPILED_INR = _compile(RULES_INR)
 _COMPILED_NOTES = _compile(NOTES)
 _COMPILED_NOTES_DE = _compile(NOTES_DE)
+_COMPILED_PAID = _compile(PURPOSE_PAID)
+_COMPILED_RECEIVED = _compile(PURPOSE_RECEIVED)
 
 
 def from_note(note: str, german: bool = False) -> tuple[str, str] | None:
     """Category from the owner's own payment note; with several known words the first one counts."""
-    table = _COMPILED_NOTES_DE if german else _COMPILED_NOTES
+    return _first(_COMPILED_NOTES_DE if german else _COMPILED_NOTES, note)
+
+
+def from_purpose(words: str, received: bool) -> tuple[str, str] | None:
+    """Category from the words a company transfer carries besides the company's name."""
+    return _first(_COMPILED_RECEIVED if received else _COMPILED_PAID, words)
+
+
+def _first(table: list[tuple[re.Pattern[str], str, str]], note: str) -> tuple[str, str] | None:
     hits = [(m.start(), main, sub) for p, main, sub in table if (m := p.search(note or ""))]
     return min(hits)[1:] if hits else None
 

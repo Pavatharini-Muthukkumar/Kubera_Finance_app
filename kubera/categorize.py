@@ -14,7 +14,7 @@ import pandas as pd
 from kubera import rules
 from kubera.answers import Answers
 from kubera.config import Config
-from kubera.privacy import is_private, text_for_model
+from kubera.privacy import is_company_transfer, is_private, purpose_words, text_for_model
 from kubera.schema import CATEGORIES, is_valid_category
 from kubera.transform import mark_excluded
 
@@ -214,7 +214,8 @@ def categorize(
     Hybrid, and every row records which path decided it (``Categorised By``):
       0. you / note -- what the owner answered before, and the owner's note on a UPI payment
       1. rule   -- a short list of unmistakable merchants (kubera/rules.py)
-      2. gemini -- everything else; each distinct text is asked once, in
+      2. note   -- a clear word in the purpose of a transfer to or from a company
+      3. gemini -- everything else; each distinct text is asked once, in
                    batches, and remembered in the cache so a re-run is free
     Bookings that can name a private person (kubera/privacy.py) are never
     sent to Gemini: without a rule they wait for review.
@@ -239,9 +240,22 @@ def categorize(
         if hit:
             df.loc[idx, ["Main Category", "Subcategory", "Categorised By"]] = [*hit, "rule"]
 
+    # the model sees only a company's name: the words behind it are read here, and why a company
+    # paid the owner cannot be known from its name, so that is never guessed
+    received = set()
+    for idx in open_rows():
+        if is_company_transfer(df.loc[idx]):
+            row = df.loc[idx]
+            money_in = float(row["Amount (€)"]) > 0
+            words = f"{row['Payee']} {row['Purpose']}" if money_in else purpose_words(row)
+            if known := rules.from_purpose(words, money_in):
+                df.loc[idx, ["Main Category", "Subcategory", "Categorised By"]] = [*known, "note"]
+            elif money_in:
+                received.add(idx)
+
     cache = CategoryCache(config.state_dir / "category_cache.json")
     private = is_private(df)
-    askable = [i for i in open_rows() if not private[i]]
+    askable = [i for i in open_rows() if not private[i] and i not in received]
     owner_names = config.owner_regex()
     ask_as = {i: text_for_model(df.loc[i], owner_names) for i in askable}
     texts = sorted({t for t in ask_as.values() if t and cache.get(t) is None})
@@ -256,7 +270,7 @@ def categorize(
             cache.put(text, *pair)
         cache.save()
 
-    for idx in open_rows():  # the cache is a local file: earlier answers may be used for every row
+    for idx in open_rows().difference(list(received)):  # a local file: old answers serve private rows too
         cached = cache.get(ask_as.get(idx, "")) or cache.get(str(df.at[idx, "text"] or ""))
         if cached:
             source = "gemini" if any(cached) else ""  # Gemini looked and found no fitting category

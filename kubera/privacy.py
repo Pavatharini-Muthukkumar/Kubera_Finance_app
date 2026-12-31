@@ -70,6 +70,16 @@ def is_private_row(row: pd.Series) -> bool:
     return is_transfer(row) and not is_organisation(str(row["Payee"]))
 
 
+def is_company_transfer(row: pd.Series) -> bool:
+    return row["Currency"] == "EUR" and is_transfer(row) and not is_private_row(row)
+
+
+def purpose_words(row: pd.Series) -> str:
+    """What a company transfer says besides the company's name ("Holzbau Muster GmbH Regal": "Regal")."""
+    text = f"{row['Payee']} {row['Purpose']}"
+    return " ".join(text.replace(organisation_name(str(row["Payee"])), " ").split())
+
+
 def is_private(df: pd.DataFrame) -> pd.Series:
     if df.empty:
         return pd.Series(False, index=df.index, dtype=bool)
