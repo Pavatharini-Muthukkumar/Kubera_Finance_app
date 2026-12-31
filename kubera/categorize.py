@@ -14,7 +14,8 @@ import pandas as pd
 from kubera import rules
 from kubera.answers import Answers
 from kubera.config import Config
-from kubera.schema import CATEGORIES, PRIVATE_TYPES, is_valid_category
+from kubera.privacy import is_private, text_for_model
+from kubera.schema import CATEGORIES, is_valid_category
 from kubera.transform import mark_excluded
 
 log = logging.getLogger(__name__)
@@ -215,7 +216,7 @@ def categorize(
       1. rule   -- a short list of unmistakable merchants (kubera/rules.py)
       2. gemini -- everything else; each distinct text is asked once, in
                    batches, and remembered in the cache so a re-run is free
-    Bookings that can name a private person (rupee accounts, UPI, private transfers) are never
+    Bookings that can name a private person (kubera/privacy.py) are never
     sent to Gemini: without a rule they wait for review.
     With ``generate=None`` only rules and earlier Gemini answers are used.
     ``max_new_texts`` caps the Gemini calls of one run (the public demo).
@@ -241,7 +242,9 @@ def categorize(
     cache = CategoryCache(config.state_dir / "category_cache.json")
     private = is_private(df)
     askable = [i for i in open_rows() if not private[i]]
-    texts = sorted({t for t in df.loc[askable, "text"] if t and cache.get(t) is None})
+    owner_names = config.owner_regex()
+    ask_as = {i: text_for_model(df.loc[i], owner_names) for i in askable}
+    texts = sorted({t for t in ask_as.values() if t and cache.get(t) is None})
     if max_new_texts is not None:
         texts = texts[:max_new_texts]
     calls = 0
@@ -253,8 +256,8 @@ def categorize(
             cache.put(text, *pair)
         cache.save()
 
-    for idx in askable:
-        cached = cache.get(str(df.at[idx, "text"] or ""))
+    for idx in open_rows():  # the cache is a local file: earlier answers may be used for every row
+        cached = cache.get(ask_as.get(idx, "")) or cache.get(str(df.at[idx, "text"] or ""))
         if cached:
             source = "gemini" if any(cached) else ""  # Gemini looked and found no fitting category
             df.loc[idx, ["Main Category", "Subcategory", "Categorised By"]] = [*cached, source]
@@ -265,11 +268,6 @@ def categorize(
     df.attrs["gemini_errors"] = errors
     df.attrs["gemini_rejected"] = rejected
     return df
-
-
-def is_private(df: pd.DataFrame) -> pd.Series:
-    """Rows whose text may name a private person and must stay on this computer."""
-    return (df["Currency"] == "INR") | df["Transaction Type"].isin(PRIVATE_TYPES)
 
 
 def rule_agreement(df: pd.DataFrame, config: Config, generate: Generate) -> pd.DataFrame:

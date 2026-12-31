@@ -14,6 +14,7 @@ import pandas as pd
 
 from kubera import rules
 from kubera.config import Config
+from kubera.privacy import is_private_row
 from kubera.schema import CATEGORIES, IMPS, UPI
 
 Pair = tuple[str, str]
@@ -25,6 +26,14 @@ _NO_NOTE = re.compile(
 
 def _key(text: object) -> str:
     return " ".join(str(text or "").lower().split())
+
+
+def name_key(row: pd.Series) -> str:
+    """What identifies the other side next time. For a German transfer that is the account number:
+    DKB prints the purpose right after the name, so the name itself changes from month to month."""
+    if row["Currency"] == "EUR" and row["IBAN"] and is_private_row(row):
+        return _key(row["IBAN"])
+    return _key(row["Payee"])
 
 
 def own_note(row: pd.Series) -> str:
@@ -69,8 +78,11 @@ class Answers:
             if built_in := rules.from_note(note):
                 return built_in, "note"
             return None  # an unknown word: ask, rather than let the name decide
-        if hit := self.data["names"].get(_key(row["Payee"])):
+        if hit := self.data["names"].get(name_key(row)):
             return (hit[0], hit[1]), "you"
+        german_transfer = row["Currency"] == "EUR" and float(row["Amount (€)"]) < 0 and is_private_row(row)
+        if german_transfer and (known_word := rules.from_note(str(row["Purpose"]), german=True)):
+            return known_word, "note"
         return None
 
     def categories(self) -> list[Pair]:
@@ -101,10 +113,16 @@ def questions(df: pd.DataFrame) -> Iterator[tuple[str, str, pd.DataFrame]]:
     if todo.empty:
         return
     todo["_note"] = todo.apply(own_note, axis=1)
+    todo["_name"] = todo.apply(name_key, axis=1)
     for note, group in todo[todo["_note"] != ""].groupby("_note"):
         yield "notes", str(note), group
-    for name, group in todo[todo["_note"] == ""].groupby(todo["Payee"].map(_key)):
+    for name, group in todo[todo["_note"] == ""].groupby("_name"):
         yield "names", str(name), group
+
+
+def title(kind: str, key: str, group: pd.DataFrame) -> str:
+    """What to show for a question: the name as printed, never a bare account number."""
+    return key if kind == "notes" else str(group["Payee"].iloc[0])
 
 
 def ask_owner(
@@ -113,7 +131,7 @@ def ask_owner(
     """Ask about every open note and name. Returns how many were answered; "q" stops early."""
     done = 0
     for kind, key, group in questions(df):
-        say(f"\n{'Note' if kind == 'notes' else 'Name'}: {key}")
+        say(f"\n{'Note' if kind == 'notes' else 'Name'}: {title(kind, key, group)}")
         for r in group.head(5).to_dict("records"):
             say(f"  {r['Booking Date']}  {float(r['Amount (€)']):>10,.2f} {symbol}  {r['Payee']}")
         if len(group) > 5:

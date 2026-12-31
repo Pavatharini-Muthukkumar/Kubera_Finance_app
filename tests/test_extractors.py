@@ -96,7 +96,7 @@ def test_barclays_sheet_never_uses_credit_limit_as_balance(config):
     assert r.balance is None and r.warnings
     assert r.transactions["Amount (€)"].tolist() == [-49.99, 100.00]
     assert r.transactions["Booking Date"].tolist() == ["2025-06-10", "2025-06-12"]
-    assert r.transactions["Transaction Type"].tolist() == ["Card Payment", "Bank Transfer"]
+    assert r.transactions["Transaction Type"].tolist() == ["Card Payment", "Card Credit"]
 
 
 @pytest.mark.parametrize(

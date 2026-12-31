@@ -39,9 +39,12 @@ def read_pdf_lines(path: str | Path, max_pages: int | None = None) -> list[str]:
 # German booking words -> transaction type. First match wins, so the order matters.
 _TYPE_KEYWORDS = [
     (("geldautomat", "bargeld"), "Cash Withdrawal"),
-    (("dauerauftrag",), "Standing Order"),
-    (("lastschrift",), "SEPA Direct Debit"),
-    (("überweisung", "ueberweisung", "gutschrift", "lohn", "gehalt", "rente"), "Bank Transfer"),
+    (("dauerauftrag", "standing order"), "Standing Order"),
+    (("lastschrift", "direct debit"), "SEPA Direct Debit"),
+    (
+        ("überweisung", "ueberweisung", "credit transfer", "gutschrift", "lohn", "gehalt", "rente"),
+        "Bank Transfer",
+    ),
     (("zins", "gebühr", "entgelt", "interest"), "Interest/Fee"),
     (("kartenzahlung", "debitk", "karte", "visa"), "Card Payment"),
 ]

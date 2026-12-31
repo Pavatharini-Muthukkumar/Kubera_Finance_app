@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from kubera.answers import Answers, month_totals, parse_choice, questions
+from kubera.answers import Answers, month_totals, name_key, parse_choice, questions, title
 from kubera.book import SYMBOLS, load_book
 from kubera.config import load_config
 
@@ -51,7 +51,7 @@ def sort_tab(book: pd.DataFrame, answers: Answers) -> None:
     for kind, key, group in asked[:SHOWN]:
         with st.form(f"{kind}|{key}", border=True):
             count = "1 payment" if len(group) == 1 else f"{len(group)} payments"
-            st.text(f"{'Note' if kind == 'notes' else 'Name'}: {key}  ({count})")
+            st.text(f"{'Note' if kind == 'notes' else 'Name'}: {title(kind, key, group)}  ({count})")
             payments(group)
             choice = st.selectbox(
                 "Category",
@@ -113,11 +113,12 @@ def month_tab(book: pd.DataFrame) -> None:
 def answers_tab(book: pd.DataFrame, answers: Answers) -> None:
     labels = {"notes": "Note", "names": "Name", "payments": "One payment"}
     by_id = book.set_index("tx_id")
+    printed = dict(zip(book.apply(name_key, axis=1), book["Payee"], strict=True))
     empty = True
     for kind, label in labels.items():
         for key, (main, sub) in list(answers.data[kind].items()):
             empty = False
-            what = key
+            what = printed.get(key, key) if kind == "names" else key
             if kind == "payments" and key in by_id.index:
                 what = " ".join(map(str, by_id.loc[key, ["Booking Date", "Payee"]]))
             text, button = st.columns([5, 1], vertical_alignment="center")

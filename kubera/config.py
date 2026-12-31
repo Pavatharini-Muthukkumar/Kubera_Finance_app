@@ -34,15 +34,15 @@ class Config:
         return f"{bank} …{iban[-4:]}" if iban else bank
 
     def owner_regex(self) -> re.Pattern[str] | None:
-        """Matches any of the owner's names, in either word order."""
+        """Matches any of the owner's names, in either word order, with or without a space."""
         variants = []
         for name in self.owner_names:
             parts = [p for p in re.split(r"[\s,]+", name) if p]
             if not parts:
                 continue
-            variants.append(r"[\s,]+".join(map(re.escape, parts)))
+            variants.append(r"[\s,]*".join(map(re.escape, parts)))
             if len(parts) == 2:
-                variants.append(r"[\s,]+".join(map(re.escape, parts[::-1])))
+                variants.append(r"[\s,]*".join(map(re.escape, parts[::-1])))
         return re.compile("|".join(variants), re.I) if variants else None
 
 
