@@ -14,7 +14,7 @@ import pandas as pd
 
 from kubera import rules
 from kubera.config import Config
-from kubera.privacy import is_private_row
+from kubera.privacy import is_company_transfer, is_private_row, organisation_name
 from kubera.schema import CATEGORIES, IMPS, UPI
 
 Pair = tuple[str, str]
@@ -33,6 +33,9 @@ def name_key(row: pd.Series) -> str:
     DKB prints the purpose right after the name, so the name itself changes from month to month."""
     if row["Currency"] == "EUR" and row["IBAN"] and is_private_row(row):
         return _key(row["IBAN"])
+    if is_company_transfer(row):  # what a company pays the owner is not what the owner buys there
+        received = " (money in)" if float(row["Amount (€)"]) > 0 else ""
+        return _key(organisation_name(str(row["Payee"])) + received)
     return _key(row["Payee"])
 
 
