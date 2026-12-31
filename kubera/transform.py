@@ -91,6 +91,21 @@ def add_fingerprints(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def drop_export_copies(df: pd.DataFrame) -> pd.DataFrame:
+    """A card booking that is in the bank's PDF and in its Excel export counts once: the PDF one stays.
+
+    Matched one to one by account, day and amount, because the two files word the shop differently.
+    Bookings only the Excel has (not settled yet) are kept, also inside the PDF's period.
+    """
+    excel = df["Source File"].astype(str).str.lower().str.endswith((".xlsx", ".xls"))
+    if not excel.any() or excel.all():
+        return df
+    key = [df["Reference Account"], df["Booking Date"], df["Amount (€)"].astype(float).round(2)]
+    in_pdf = (~excel).groupby(key).transform("sum")
+    nth_excel = excel.groupby(key).cumsum()
+    return df[~(excel & (nth_excel <= in_pdf))]
+
+
 def harmonize(frames: list[pd.DataFrame], config: Config) -> pd.DataFrame:
     """Extracted frames -> one de-duplicated table with every schema column."""
     frames = [f for f in frames if f is not None and len(f)]
@@ -104,7 +119,7 @@ def harmonize(frames: list[pd.DataFrame], config: Config) -> pd.DataFrame:
 
     df = add_fingerprints(df)
     before = len(df)
-    df = df.drop_duplicates("tx_id", keep="first")
+    df = drop_export_copies(df.drop_duplicates("tx_id", keep="first")).copy()
     df.attrs["duplicates_dropped"] = before - len(df)
 
     dates = pd.to_datetime(df["Booking Date"], errors="coerce")

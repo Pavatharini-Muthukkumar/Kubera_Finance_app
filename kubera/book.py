@@ -9,6 +9,7 @@ import pandas as pd
 from kubera.categorize import categorize
 from kubera.config import Config
 from kubera.schema import COLUMNS
+from kubera.transform import drop_export_copies
 from kubera.upload import typed
 
 SYMBOLS = {"EUR": "€", "INR": "₹"}
@@ -27,6 +28,7 @@ def load_book(out: Path, config: Config) -> pd.DataFrame:
     if not tables:
         return pd.DataFrame(columns=COLUMNS)
     df = pd.concat(tables, ignore_index=True).drop_duplicates("tx_id", ignore_index=True)
+    df = drop_export_copies(df).reset_index(drop=True)
     again = df["Categorised By"].isin(_REDECIDE)
     df.loc[again, ["Main Category", "Subcategory", "Categorised By"]] = ""
     return categorize(df, config).sort_values(["Booking Date", "tx_id"], ignore_index=True)
