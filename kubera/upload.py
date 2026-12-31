@@ -47,6 +47,8 @@ def client() -> Any:
 
 
 def upload(transactions: pd.DataFrame, accounts: pd.DataFrame, sb: Any = None) -> None:
+    if (transactions["Currency"] == "INR").any():
+        raise ValueError("rupee bookings cannot be uploaded: the dashboard adds everything up as euros")
     sb = sb or client()
     tx = typed(transactions)
     tx["Booking Date"] = tx["Booking Date"].replace("", None)

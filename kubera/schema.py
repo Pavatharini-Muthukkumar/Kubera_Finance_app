@@ -25,7 +25,7 @@ COLUMNS = [
     *EXTRACTED_COLUMNS,
     "Main Category",
     "Subcategory",
-    "Categorised By",  # rule | own-account rule | gemini | "" (still needs a person)
+    "Categorised By",  # you | note | rule | own-account rule | gemini | "" (still needs a person)
     "Contract",
     "Contract Frequency",
     "Contract ID",
@@ -40,6 +40,12 @@ COLUMNS = [
     "payer",
     "needs_manual_input",
 ]
+
+# Transaction types that can name a private person: decided by rule or by the owner, never sent to Gemini.
+UPI = "UPI"
+IMPS = "IMPS"
+PRIVATE_TRANSFER = "Private Transfer"
+PRIVATE_TYPES = {UPI, IMPS, PRIVATE_TRANSFER}
 
 BOOL_COLUMNS = ["Contract", "Internal Transfer", "Excluded from Disposable Income", "needs_manual_input"]
 

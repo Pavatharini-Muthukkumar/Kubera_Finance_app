@@ -1,0 +1,152 @@
+"""The browser page on the owner's own computer: choose categories, see each month. ``kubera page``."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+from kubera.answers import Answers, month_totals, parse_choice, questions
+from kubera.book import SYMBOLS, load_book
+from kubera.config import load_config
+
+SHOWN = 10  # questions at a time
+ALWAYS, ONCE = "Always for this name", "Only these payments"
+
+
+def money(amount: float, currency: str) -> str:
+    return f"{amount:,.2f} {SYMBOLS.get(currency, currency)}"
+
+
+def payments(df: pd.DataFrame) -> None:
+    """A plain table; bank texts are shown as data, never as markup."""
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "Date": df["Booking Date"],
+                "Name": df["Payee"],
+                "Amount": [
+                    money(a, c) for a, c in zip(df["Amount (€)"].astype(float), df["Currency"], strict=True)
+                ],
+                "Account": df["Reference Account Name"],
+                "Bank text": df["Purpose"],
+            }
+        ),
+        hide_index=True,
+    )
+
+
+def sort_tab(book: pd.DataFrame, answers: Answers) -> None:
+    accounts = ["All accounts", *sorted(book["Reference Account Name"].unique())]
+    account = st.selectbox("Account", accounts, key="account")
+    todo = book if account == accounts[0] else book[book["Reference Account Name"] == account]
+    asked = sorted(questions(todo), key=lambda q: -len(q[2]))  # one answer that settles most comes first
+    if not asked:
+        st.success("Nothing to sort. Every payment here has a category.")
+        return
+    st.caption(f"{len(asked)} questions for {sum(len(g) for _, _, g in asked)} payments.")
+    categories = answers.categories()
+    for kind, key, group in asked[:SHOWN]:
+        with st.form(f"{kind}|{key}", border=True):
+            count = "1 payment" if len(group) == 1 else f"{len(group)} payments"
+            st.text(f"{'Note' if kind == 'notes' else 'Name'}: {key}  ({count})")
+            payments(group)
+            choice = st.selectbox(
+                "Category",
+                [f"{main} > {sub}" for main, sub in categories],
+                index=None,
+                placeholder="Choose one, or type a new one like Household > Maid",
+                accept_new_options=True,
+                key=f"category|{kind}|{key}",
+            )
+            scope = ALWAYS
+            if kind == "names":
+                scope = st.radio(
+                    "Use it",
+                    [ALWAYS, ONCE],
+                    index=0 if len(group) > 1 else 1,
+                    horizontal=True,
+                    key=f"use|{key}",
+                )
+            if st.form_submit_button("Save", type="primary"):
+                pair = parse_choice(str(choice or ""), categories)
+                if pair is None:
+                    st.error("Choose a category, or type a new one like this: Household > Maid")
+                    continue
+                if kind == "notes" or scope == ALWAYS:
+                    answers.learn(kind, key, pair)
+                else:
+                    for tx_id in group["tx_id"]:
+                        answers.learn("payments", str(tx_id), pair)
+                st.rerun()
+    if len(asked) > SHOWN:
+        st.caption(f"{len(asked) - SHOWN} more appear as you save these.")
+
+
+def month_tab(book: pd.DataFrame) -> None:
+    month = st.selectbox("Month", sorted(book["Month"].unique(), reverse=True), key="month")
+    for currency in sorted(book.loc[book["Month"] == month, "Currency"].unique()):
+        rows = book[book["Currency"] == currency]
+        totals, still_open = month_totals(rows, str(month))
+        st.subheader(f"Spending in {SYMBOLS.get(currency, currency)}")
+        left, right = st.columns(2)
+        left.metric("With a category", money(float(totals.sum()), currency))
+        right.metric("No category yet", money(still_open, currency))
+        if still_open:
+            st.caption("Payments without a category are missing below, so a total may be too low.")
+        if totals.empty:
+            continue
+        st.dataframe(
+            pd.DataFrame({"Category": totals.index, "Spent": [money(v, currency) for v in totals]}),
+            hide_index=True,
+        )
+        picked = st.selectbox(
+            "Show the payments of", totals.index, index=None, placeholder="Category", key=f"show|{currency}"
+        )
+        if picked:
+            name = rows["Main Category"] + " > " + rows["Subcategory"]
+            payments(rows[(rows["Month"] == month) & (name == picked)])
+
+
+def answers_tab(book: pd.DataFrame, answers: Answers) -> None:
+    labels = {"notes": "Note", "names": "Name", "payments": "One payment"}
+    by_id = book.set_index("tx_id")
+    empty = True
+    for kind, label in labels.items():
+        for key, (main, sub) in list(answers.data[kind].items()):
+            empty = False
+            what = key
+            if kind == "payments" and key in by_id.index:
+                what = " ".join(map(str, by_id.loc[key, ["Booking Date", "Payee"]]))
+            text, button = st.columns([5, 1], vertical_alignment="center")
+            text.text(f"{label}: {what} = {main} > {sub}")
+            if button.button("Remove", key=f"remove|{kind}|{key}"):
+                answers.forget(kind, key)
+                st.rerun()
+    st.caption("No answers yet." if empty else "Remove an answer to be asked again.")
+
+
+def main(out: Path) -> None:
+    st.set_page_config(page_title="Kubera", layout="centered")
+    st.title("Kubera")
+    config = load_config()
+    answers = Answers(config)
+    book = load_book(out, config)
+    if book.empty:
+        st.info("No bookings yet. Run `kubera run` first, then reload this page.")
+        return
+    open_count = int(book["needs_manual_input"].sum())
+    st.caption(f"{len(book)} bookings, {open_count} without a category. Everything stays on this computer.")
+    sort, month, mine = st.tabs(["Choose categories", "Month", "My answers"])
+    with sort:
+        sort_tab(book, answers)
+    with month:
+        month_tab(book)
+    with mine:
+        answers_tab(book, answers)
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1] if len(sys.argv) > 1 else "out"))

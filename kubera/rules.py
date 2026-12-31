@@ -55,12 +55,68 @@ RULES: list[tuple[str, str, str]] = [
     (r"\b(kontoführung|kontofuehrung|entgelt|gebühr)\b", "Banking", "Bank Fees"),
 ]
 
-_COMPILED = [(re.compile(p, re.I), m, s) for p, m, s in RULES]
-assert all(is_valid_category(m, s) for _, m, s in RULES), "rule outside the category table"
+# Rupee accounts have their own list: German shop names such as Norma, Penny or Otto are also
+# people's names, and in India a "hotel" is often a restaurant.
+RULES_INR: list[tuple[str, str, str]] = [
+    (r"\bwtax\.pd\b", "Government", "Taxes"),  # tax the bank withholds from NRO interest
+    (r"\bint\.pd\b|\bint on sb ac\b|\binterest paid till\b", "Income", "Other Income"),  # bank interest
+    (r"\b(dr card charges|amc pins charges)\b", "Banking", "Bank Fees"),
+    # ICICI cuts shop names at 11 characters: only names that are still clear are listed
+    (r"\b(clinic|hospital|eye cen\w*)\b", "Health", "Doctor"),
+    (r"\badyar anand", "Dining Out", "Restaurant"),
+    (r"\bmetro brand", "Shopping", "Clothing"),
+    (r"\b(zepto|blinkit|bigbasket|instamart|jiomart|dmart)\b", "Groceries", "Supermarket"),
+    (r"\b(swiggy|zomato)\b", "Dining Out", "Delivery"),
+    (r"\b(uber|olacabs|ola cabs|ani technologies|rapido)\b", "Mobility", "Taxi"),
+    (r"\b(irctc|redbus|indian railways)\b", "Mobility", "Public Transport"),
+    (r"\b(makemytrip|goibibo|cleartrip|indigo airlines)\b", "Leisure", "Travel"),
+    (r"\b(netflix|spotify|hotstar)\b", "Leisure", "Subscription"),
+    (r"\b(bookmyshow|pvr)\b", "Leisure", "Cinema"),
+    (r"\b(amazon|flipkart|meesho)\b", "Shopping", "Online Shopping"),
+    (r"\b(myntra|ajio)\b", "Shopping", "Clothing"),
+    (r"\b(zerodha|groww)\b", "Savings", "Investments"),
+    (r"\b(apollo pharmacy|pharmeasy|netmeds)\b", "Health", "Pharmacy"),
+]
 
 
-def match(text: str) -> tuple[str, str] | None:
-    for pattern, main, sub in _COMPILED:
+# Words the owner types as the note of a UPI payment ("cab", "dinner with Ravi"). A cab driver or a
+# small shop is paid under a person's name that is new each time, so only the note can tell.
+NOTES: list[tuple[str, str, str]] = [
+    (r"\b(cab|taxi|auto(?!\s*pay)|rickshaw|uber|ola|rapido)\b", "Mobility", "Taxi"),
+    (r"\b(bus|train|metro)\b", "Mobility", "Public Transport"),
+    (r"\b(restaurant|food|breakfast|lunch|dinner)\b", "Dining Out", "Restaurant"),
+    (r"\b(cafe|coffee|tea|chai|snacks?)\b", "Dining Out", "Cafe"),
+    (r"\b(grocery|groceries|vegetables?|veggies|fruits?|milk)\b", "Groceries", "Supermarket"),
+    (r"\b(medicines?|pharmacy)\b", "Health", "Pharmacy"),
+    (r"\b(doctor|hospital)\b", "Health", "Doctor"),
+    (r"\b(petrol|diesel|fuel)\b", "Car", "Fuel"),
+    (r"\b(parking)\b", "Car", "Parking"),
+    (r"\b(rent)\b", "Housing", "Rent"),
+    (r"\b(movie|cinema)\b", "Leisure", "Cinema"),
+    (r"\b(clothes|dress|saree)\b", "Shopping", "Clothing"),
+    (r"\b(haircut|salon|parlour)\b", "Lifestyle", "Hairdresser"),
+    (r"\b(recharge)\b", "Lifestyle", "Mobile"),
+]
+
+
+def _compile(table: list[tuple[str, str, str]]) -> list[tuple[re.Pattern[str], str, str]]:
+    assert all(is_valid_category(m, s) for _, m, s in table), "rule outside the category table"
+    return [(re.compile(p, re.I), m, s) for p, m, s in table]
+
+
+_COMPILED = _compile(RULES)
+_COMPILED_INR = _compile(RULES_INR)
+_COMPILED_NOTES = _compile(NOTES)
+
+
+def from_note(note: str) -> tuple[str, str] | None:
+    """Category from the owner's own payment note; with several known words the first one counts."""
+    hits = [(m.start(), main, sub) for p, main, sub in _COMPILED_NOTES if (m := p.search(note or ""))]
+    return min(hits)[1:] if hits else None
+
+
+def match(text: str, currency: str = "EUR") -> tuple[str, str] | None:
+    for pattern, main, sub in _COMPILED_INR if currency == "INR" else _COMPILED:
         if pattern.search(text or ""):
             return main, sub
     return None

@@ -7,8 +7,9 @@ from pathlib import Path
 import pandas as pd
 
 from kubera.config import Config
-from kubera.extractors import barclays, deutsche_bank, dkb, n26
+from kubera.extractors import barclays, deutsche_bank, dkb, n26, proven
 from kubera.extractors.common import ExtractResult, read_pdf_lines
+from kubera.passwords import AskPassword
 
 EXTRACTORS = {
     dkb.BANK: dkb.extract,
@@ -64,8 +65,16 @@ def detect_bank(path: str | Path, first_lines: list[str] | None = None) -> str |
     return None
 
 
-def extract_file(path: str | Path, config: Config) -> ExtractResult | None:
+def extract_file(
+    path: str | Path, config: Config, ask_password: AskPassword | None = None
+) -> list[ExtractResult] | None:
+    """One result per account in the file, or None if the bank is not recognised."""
+    path = Path(path)
+    if path.suffix.lower() == ".pdf":  # the balance-checked readers first: they refuse foreign files
+        results = proven.extract(path, config, ask_password)
+        if results is not None:
+            return results
     bank = detect_bank(path)
     if bank is None:
         return None
-    return EXTRACTORS[bank](path, config)
+    return [EXTRACTORS[bank](path, config)]

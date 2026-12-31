@@ -32,6 +32,7 @@ nobody visits; if it does, press the wake-up button and give it about a minute.*
 | What | How |
 |---|---|
 | **Proven, not trusted** | Five statement readers check opening balance + bookings = closing balance to the cent. A mismatch is reported, never corrected silently. |
+| **Private by rule** | UPI payments, rupee accounts and Trade Republic transfers are never sent to the model. A rule, your own note or your answer decides them. |
 | **The model has limits** | Clear merchants are decided by rules. Gemini gets the rest in batches, and any answer outside a fixed table (14 categories, 61 subcategories) is rejected and queued for review. |
 | **Tests that are tested** | Mutation testing planted 1,635 small bugs in the statement readers; the tests caught 96.9% of them. The first run caught 73%, which showed where the tests were weak. |
 | **Generated inputs** | Property-based tests (Hypothesis) found two real crashes that hand-written examples had missed. |
@@ -42,30 +43,27 @@ nobody visits; if it does, press the wake-up button and give it about a minute.*
 
 ```mermaid
 flowchart LR
-    subgraph run["kubera run"]
-        A["German statements<br/>DKB, N26, Deutsche Bank, Barclays"] --> C["Clean and de-duplicate"]
-        C --> R["Rules<br/>own transfers, known merchants"]
-        R -->|"everything else"| E["Gemini<br/>answer validated"]
-        R --> F["Recurring payments"]
-        E --> F
-    end
-    F --> G[("Supabase")]
-    G --> H["Dashboard"]
-    subgraph v2["Statement readers (v2)"]
-        I["HDFC, ICICI, Axis,<br/>Trade Republic, easybank"] --> P["Exact reader"]
-        P --> K{"Balances add up?"}
-        K -->|"no"| X["Reported as an error"]
-        K -->|"yes"| Y["Verified bookings"]
-    end
-    Y -.->|"planned"| C
+    A["DKB, N26,<br/>Deutsche Bank, Barclays"] --> C["Clean and de-duplicate"]
+    I["HDFC, ICICI, Axis,<br/>Trade Republic, easybank"] --> K{"Balances add up?"}
+    K -->|"no"| X["Refused, with the reason"]
+    K -->|"yes"| C
+    C --> R["Your answers and notes,<br/>then merchant rules"]
+    R -->|"unknown shop"| E["Gemini<br/>answer validated"]
+    R -->|"UPI, rupees,<br/>Trade Republic transfers"| Q["You are asked once"]
+    R --> F["Recurring payments"]
+    E --> F
+    Q --> F
+    F -->|"euros and rupees apart"| P["Page on your computer"]
+    F -->|"euros"| G[("Supabase<br/>and dashboard")]
 ```
 
 | Stage | What it does |
 |---|---|
-| **Extract** | Detects the bank from the statement header, then reads bookings, counterparty IBANs and the closing balance. |
+| **Extract** | Detects the bank from the statement itself and reads its bookings and closing balance. Locked PDFs ask for the password, which is never saved. |
 | **De-duplicate** | Every booking gets a stable id: overlapping statements never count twice, while two identical purchases on one day are both kept. |
 | **Own transfers** | Money moved between your own accounts is not income or spending. Decided by rule, before any model call. |
-| **Categorise** | About 30 merchant patterns by rule, the rest by Gemini. Every booking records who decided it. |
+| **Categorise** | Your answers and payment notes first, then merchant rules, then Gemini. Every booking records who decided it. |
+| **Two currencies** | Rupees and euros are never added together: separate files, separate totals. |
 | **Recurring payments** | Finds weekly, monthly, quarterly and yearly payments with a steady amount. One late payment does not hide a contract. |
 | **Dashboard data** | SQL views compute every number the [Appsmith dashboard](https://github.com/Pavatharini-Muthukkumar/kubera_finance_app_ui) shows. |
 
@@ -79,6 +77,21 @@ flowchart LR
 
 The rules are not trusted blindly either: `kubera audit-rules` asks Gemini about every text a rule
 decided and reports where the two differ.
+
+## Your note decides the category
+
+A cab driver paid by UPI appears on the statement under a private name that is new every time, so
+neither a rule nor a model can know it was a cab. The payment note can: write `cab`, `lunch` or
+`maid`, and Kubera reads it where the bank prints it. A word it does not know is asked **once**. You can create
+your own category for it, such as *Household > Maid*, and it is remembered on your computer.
+
+```bash
+kubera page                # choose categories and see each month, in your browser
+```
+
+![Monthly totals on the local page](docs/page.png)
+*The local page with made-up data. It listens on 127.0.0.1 only, so no other device can open it.
+Spending without a category is always shown, so you can tell when a total may be too low.*
 
 ## Exact statement readers
 
@@ -142,18 +155,19 @@ kubera run --input examples --out out --no-llm
 | Part | State |
 |---|---|
 | German banks, categories, recurring payments, Supabase upload, demo | working |
-| Exact readers for five more banks, with checker | working on their own |
-| Connecting those readers to `kubera run` | next |
+| Exact readers for five more banks, in `kubera run` and in the checker | working |
+| Notes, own categories and the local page | working |
+| Balance check for the four German banks | next |
 | Daily run in the cloud ([AWS Lambda, design](docs/adr/0002-aws-lambda-and-parameter-store.md)) and a phone app | planned |
 
 ## Privacy
 
-Statements, `samples/`, outputs, `.env`, `kubera.toml` and the category cache are git-ignored. The
+Statements, `samples/`, outputs, `.env`, `kubera.toml`, your answers and the category cache are git-ignored. The
 repository contains only code and synthetic examples. The readers run entirely on your own machine.
 
-Gemini, if you switch it on, receives the payee and purpose text of bookings no rule could decide.
-Amounts and European IBANs are removed first, but the text can still contain a person's name or a reference
-number. `kubera run --no-llm` keeps everything local.
+Gemini, unless you switch it off, receives the payee and purpose text of bookings no rule could decide. It
+never receives rupee bookings, UPI payments or Trade Republic transfers. Amounts and European IBANs are
+removed first, but the text of a German bank transfer can still contain a person's name or a reference number. `kubera run --no-llm` keeps everything local.
 
 ## Setup and reference
 
@@ -169,7 +183,10 @@ number. `kubera run --no-llm` keeps everything local.
 
 ```bash
 kubera run                 # extract, clean, categorise, detect contracts -> out/
-kubera run --upload        # ... and upsert into Supabase
+kubera page                # choose categories and see each month, in the browser
+kubera review              # the same questions in the terminal
+kubera month 2026-11       # spending per category, all banks together
+kubera run --upload        # ... and upsert into Supabase (euros only)
 kubera upload              # upload an earlier run's out/ folder
 kubera audit-rules         # measure how often the merchant rules agree with Gemini
 ```
@@ -210,13 +227,18 @@ temporary folder that is deleted immediately, and never shares results between v
 
 ```
 kubera/
-  extractors/      German banks for `kubera run`: one module per bank + detection
-  parsers/         v2 statement readers: HDFC, ICICI, Axis, Trade Republic, easybank
+  extractors/      German banks: one module per bank + detection
+    proven.py      brings the exact readers below into `kubera run`
+  parsers/         exact statement readers: HDFC, ICICI, Axis, Trade Republic, easybank
     common.py      PDF lines, amounts and the balance checks
     upi.py         splits HDFC UPI text into its fields
   transform.py     schema, derived fields, de-duplication, self transfers
   rules.py         merchant rules (the deterministic half of the hybrid)
   categorize.py    hybrid categorisation, Gemini batching, validation, cache, rule audit
+  answers.py       your notes, answers and own categories
+  book.py          all banks together, for the totals
+  page.py          the local browser page
+  passwords.py     asks for the password of a locked PDF
   contracts.py     recurring payment detection
   pipeline.py      the stages as one call
   upload.py        Supabase upsert
