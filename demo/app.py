@@ -25,12 +25,15 @@ from kubera.pipeline import run  # noqa: E402
 from kubera.schema import CATEGORIES  # noqa: E402
 
 SAMPLE = ROOT / "examples" / "barclays_demo.xlsx"
+STATEMENTS = "DKB, N26, Deutsche Bank, Trade Republic or easybank PDF, or a Barclays Excel export"
 MAX_NEW_TEXTS_PER_UPLOAD = 60  # Gemini texts one upload may use
 DAILY_TEXT_LIMIT = 1500  # across all visitors, so a public demo cannot run up a bill
 SOURCE_LABEL = {
     "rule": "🔧 rule",
     "own-account rule": "🔁 own account",
     "gemini": "✨ Gemini",
+    "note": "📝 purpose text",
+    "you": "🙋 your answer",
     "": "❔ needs review",
 }
 
@@ -96,7 +99,8 @@ st.title("💶 Kubera: how each booking gets its category")
 st.markdown(
     "Upload a bank statement and watch the pipeline work: it extracts every booking, "
     "then categorises it with a **hybrid** approach: well-known merchants by **rule** "
-    "(free, instant, deterministic), everything else by **Gemini**. Each row shows which one decided."
+    "(free, instant, deterministic), other shops and companies by **Gemini**. Transfers that may name a "
+    "person are never sent to Gemini. Each row shows which one decided."
 )
 
 key = _gemini_key()
@@ -111,7 +115,7 @@ else:
 left, right = st.columns([3, 2])
 with left:
     upload = st.file_uploader(
-        "Statement: DKB, N26 or Deutsche Bank PDF, or a Barclays Excel export",
+        f"Statement: {STATEMENTS}",
         type=["pdf", "xlsx"],
         help=(
             "Please upload a sample or anonymised statement. "
@@ -147,18 +151,19 @@ tx, accounts, notes = st.session_state["result"]
 for note in notes:
     st.warning(note)
 if tx.empty:
-    st.error("No bookings found. Is this a DKB, N26, Deutsche Bank or Barclays statement?")
+    st.error(f"No bookings to show. This demo reads euro statements: {STATEMENTS}.")
     st.stop()
 
 # ---- summary
 decided = tx["Categorised By"].fillna("")
 spend = tx[(tx["Amount (€)"] < 0) & ~tx["Excluded from Disposable Income"]]
-c = st.columns(5)
+c = st.columns(6)
 c[0].metric("Bookings", len(tx))
 c[1].metric("🔧 By rule", int((decided == "rule").sum()))
 c[2].metric("✨ By Gemini", int((decided == "gemini").sum()))
-c[3].metric("❔ Needs review", int(tx["needs_manual_input"].sum()))
-c[4].metric("Spending", f"{-spend['Amount (€)'].sum():,.2f} €")
+c[3].metric("📝 By purpose text", int((decided == "note").sum()))
+c[4].metric("❔ Needs review", int(tx["needs_manual_input"].sum()))
+c[5].metric("Spending", f"{-spend['Amount (€)'].sum():,.2f} €")
 
 # ---- the table that answers "how was this categorised?"
 st.subheader("Every booking and who categorised it")
@@ -219,7 +224,9 @@ with st.expander("How does the hybrid decide?"):
    from spending. (Configured per user, so it is off in this demo.)
 2. **Merchant rules.** About 30 patterns for unmistakable German merchants (REWE, dm, Deutsche Bahn,
    Netflix …). Free, instant, and the same answer every time.
-3. **Gemini.** Every other text, ~40 per request, with the answer checked against a fixed table of
+3. **Transfers to people.** They never reach Gemini. A clear word in the purpose ("Miete") decides;
+   otherwise the booking is marked *needs review*. For a transfer to a company, Gemini gets only its name.
+4. **Gemini.** Every other text, ~40 per request, with the answer checked against a fixed table of
    {len(CATEGORIES)} categories and {sum(map(len, CATEGORIES.values()))} subcategories.
    An answer outside the table is rejected and the booking is
    marked *needs review*, never guessed.
