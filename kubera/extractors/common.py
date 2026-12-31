@@ -8,6 +8,7 @@ from typing import Any
 
 import pandas as pd
 
+from kubera.parsers.common import StatementError, open_pdf
 from kubera.schema import EXTRACTED_COLUMNS
 
 
@@ -22,18 +23,33 @@ class ExtractResult:
     balance_date: str | None = None  # YYYY-MM-DD of the closing balance
     warnings: list[str] = field(default_factory=list)
     currency: str = "EUR"
+    opening: float | None = None  # the old balance, needed to prove that no booking is missing
 
 
 def read_pdf_lines(path: str | Path, max_pages: int | None = None) -> list[str]:
-    import pdfplumber
-
     lines: list[str] = []
-    with pdfplumber.open(path) as pdf:
+    with open_pdf(Path(path).read_bytes()) as pdf:
         for page in pdf.pages[:max_pages]:
             text = page.extract_text()
             if text:
                 lines.extend(text.split("\n"))
     return lines
+
+
+def check_balance(result: ExtractResult) -> None:
+    """Old balance + bookings must equal the new balance, to the cent. Otherwise refuse the file."""
+    if result.opening is None or result.balance is None:
+        raise StatementError(
+            f"no old and new balance found, so {result.bank} bookings cannot be checked and nothing was "
+            "taken from it. Please use the bank's monthly statement (Kontoauszug), not a list of transactions"
+        )
+    total = result.transactions["Amount (€)"].astype(float).sum()
+    gap = round(result.balance - result.opening - total, 2)
+    if gap:
+        raise StatementError(
+            f"figures do not add up, nothing was taken from it: {len(result.transactions)} bookings read, "
+            f"{gap:+.2f} EUR missing"
+        )
 
 
 # German booking words -> transaction type. First match wins, so the order matters.

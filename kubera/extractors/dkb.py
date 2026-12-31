@@ -45,6 +45,10 @@ def parse_lines(lines: list[str], source: str, config: Config) -> ExtractResult:
                 balance_date = datetime.strptime(d.group(1), "%d.%m.%Y").strftime("%Y-%m-%d")
             break
 
+    # the first balance line is the old balance; with only one line there is nothing to check against
+    printed = [found for ln in lines if "Kontostand am" in ln and (found := EU_AMOUNT.findall(ln))]
+    opening = parse_amount(printed[0][-1]) if len(printed) > 1 else None
+
     blocks: list[list[str]] = []
     current: list[str] | None = None
     for line in lines:
@@ -85,7 +89,7 @@ def parse_lines(lines: list[str], source: str, config: Config) -> ExtractResult:
             out.append(round(running, 2))
             running -= amount
         df["Balance (€)"] = out[::-1]
-    return ExtractResult(BANK, iban, df, balance, balance_date)
+    return ExtractResult(BANK, iban, df, balance, balance_date, opening=opening)
 
 
 def extract(path: str | Path, config: Config) -> ExtractResult:

@@ -1,4 +1,6 @@
 """easybank (BAWAG, ex Barclays) Visa credit card statement ("Kontoauszug zu Ihrer easybank Kreditkarte").
+Statements from before the renaming say "Barclays Kreditkarte" and have the same layout and product id, so
+they belong to the same account.
 
 Layout (checked on a Dec 2026 statement): "Umsatzübersicht" table from "Alter Saldo vom ..." to
 "Neuer Saldo am ..."; rows: Belegdatum, Buchungs-/Valutadatum, Beschreibung, Karte, Betrag with the sign
@@ -38,7 +40,7 @@ def parse(lines: list[Line]) -> list[AccountStatement]:
     text = "\n".join(ln.text for ln in lines)
     m_id = re.search(r"Produkt ID: (\d+)", text)
     m_period = re.search(r"(\d{2}\.\d{2}\.\d{4}) - (\d{2}\.\d{2}\.\d{4})", text)
-    if not (m_id and m_period and "easybank" in text):
+    if not (m_id and m_period and re.search(r"easybank|Barclays Kreditkarte", text)):
         raise StatementError("not an easybank credit card statement (product id or period not found)")
 
     start = next((k for k, ln in enumerate(lines) if "Alter Saldo vom" in ln.text), None)
