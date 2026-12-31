@@ -19,6 +19,8 @@ BANK = "Deutsche Bank"
 _TRAILING_AMOUNT = re.compile(r"([+-]?\s?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})\s*$")
 _DATES = re.compile(r"(\d{2})-(\d{2})-\s*(\d{2})-(\d{2})-")  # booking dd-mm-, value dd-mm-
 _YEAR_PAYEE = re.compile(r"(\d{4})\s+\d{4}\s+(.+)")
+# the old balance ends the header row that also holds the IBAN: "1 1 3 DE89... EUR +1,234.56"
+_OPENING = re.compile(r"[A-Z]{2}\d{2}[\d ]{10,}\s+EUR\s*([+-]?[\d.,]+)$")
 _BALANCE = re.compile(r"^EUR\s*([+-]?[\d.,]+)$")
 
 
@@ -68,9 +70,12 @@ def parse_lines(lines: list[str], source: str, config: Config) -> ExtractResult:
             }
         )
 
+    old = next((m for line in lines if (m := _OPENING.search(line.strip()))), None)
     df = to_frame(rows, iban=iban, account_name=config.account_name(iban, BANK), source=source)
     last_date = df["Booking Date"].replace("", None).max() if len(df) else None
-    return ExtractResult(BANK, iban, df, balance, last_date, warnings)
+    return ExtractResult(
+        BANK, iban, df, balance, last_date, warnings, opening=parse_amount(old.group(1)) if old else None
+    )
 
 
 def extract(path: str | Path, config: Config) -> ExtractResult:

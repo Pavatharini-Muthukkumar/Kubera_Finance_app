@@ -8,6 +8,7 @@ import re
 import pandas as pd
 
 from kubera.config import Config
+from kubera.privacy import is_organisation
 from kubera.schema import BOOL_COLUMNS, COLUMNS, EXCLUDED_PAIRS
 
 # Generic noise that says nothing about what was bought.
@@ -132,13 +133,16 @@ def apply_self_transfers(df: pd.DataFrame, config: Config) -> pd.DataFrame:
     """Money moved between the owner's own accounts is not income or spending.
 
     Decided by rule, before any model call: the counterparty IBAN is one of the
-    owner's accounts, or the payee is the owner's own name.
+    owner's accounts, or the payee is the owner's own name (and not a bill that mentions it).
     """
     own = config.owner_ibans | set(df["Reference Account"].unique()) - {""}
     owner = config.owner_regex()
     is_self = df["IBAN"].isin(own)
     if owner is not None:
-        is_self |= df["Payee"].str.contains(owner, na=False)
+        # a bill can carry the owner's name as its reference: paid to an organisation or collected by
+        # direct debit, it is real spending
+        bill = df["Payee"].map(is_organisation) | (df["Transaction Type"] == "SEPA Direct Debit")
+        is_self |= df["Payee"].str.contains(owner, na=False) & ~bill
     df.loc[is_self, ["Main Category", "Subcategory", "Categorised By"]] = [
         "Banking",
         "Self Transfer",

@@ -8,7 +8,8 @@ import pandas as pd
 
 from kubera.config import Config
 from kubera.extractors import barclays, deutsche_bank, dkb, n26, proven
-from kubera.extractors.common import ExtractResult, read_pdf_lines
+from kubera.extractors.common import ExtractResult, check_balance, read_pdf_lines
+from kubera.parsers.common import StatementError
 from kubera.passwords import AskPassword
 
 EXTRACTORS = {
@@ -74,7 +75,12 @@ def extract_file(
         results = proven.extract(path, config, ask_password)
         if results is not None:
             return results
+        if not read_pdf_lines(path):
+            raise StatementError("no readable text in it (a scan or a photo?), nothing was taken from it")
     bank = detect_bank(path)
     if bank is None:
         return None
-    return [EXTRACTORS[bank](path, config)]
+    result = EXTRACTORS[bank](path, config)
+    if path.suffix.lower() == ".pdf":  # the Barclays Excel export prints no old balance
+        check_balance(result)
+    return [result]

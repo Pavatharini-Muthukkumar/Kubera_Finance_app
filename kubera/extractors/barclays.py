@@ -18,6 +18,12 @@ BANK = "Barclays"
 _META_KEYS = {"IBAN", "Kontoname", "Kontonummer", "Stand", "Verfügungsrahmen", "Saldo"}
 
 
+def _card_type(description: str) -> str:
+    """A card account has no transfers to people: "Gutschrift" is a refund or the paid bill."""
+    kind = transaction_type(description)
+    return {"Other": "Card Payment", "Bank Transfer": "Card Credit"}.get(kind, kind)
+
+
 def parse_sheet(raw: pd.DataFrame, source: str, config: Config) -> ExtractResult:
     meta: dict[str, str] = {}
     header_row: int | None = None
@@ -33,6 +39,7 @@ def parse_sheet(raw: pd.DataFrame, source: str, config: Config) -> ExtractResult
 
     table = raw.iloc[header_row + 1 :].copy()
     table.columns = [str(c).strip() for c in raw.iloc[header_row]]
+    table = table.loc[:, ~table.columns.duplicated()]  # real exports have "Buchungsdatum" twice
     table = table.dropna(how="all")
 
     iban = meta.get("IBAN", "").replace(" ", "").upper()
@@ -45,9 +52,7 @@ def parse_sheet(raw: pd.DataFrame, source: str, config: Config) -> ExtractResult
             "Payee": desc,
             "IBAN": "",  # card bookings have no counterparty IBAN
             "Purpose": desc,
-            "Transaction Type": "Card Payment"
-            if transaction_type(desc) == "Other"
-            else transaction_type(desc),
+            "Transaction Type": _card_type(desc),
         }
         for d, a, desc in zip(dates, table["Betrag"], descriptions, strict=True)
         if parse_amount(a) is not None

@@ -99,6 +99,20 @@ NOTES: list[tuple[str, str, str]] = [
 ]
 
 
+# The same for the purpose of a German transfer to a person.
+NOTES_DE: list[tuple[str, str, str]] = [
+    (r"\b(kaltmiete|warmmiete|miete|nebenkosten)\b", "Housing", "Rent"),
+    (r"\b(restaurant|mittagessen|abendessen|essen|pizza)\b", "Dining Out", "Restaurant"),
+    (r"\b(einkauf|einkäufe|lebensmittel)\b", "Groceries", "Supermarket"),
+    (r"\b(urlaub|reise|hotel|ferienwohnung)\b", "Leisure", "Travel"),
+    (r"\b(kino|kinokarten?)\b", "Leisure", "Cinema"),
+    (r"\b(taxi)\b", "Mobility", "Taxi"),
+    (r"\b(benzin|tanken|spritgeld)\b", "Car", "Fuel"),
+    (r"\b(geschenk\w*|geburtstag\w*)\b", "Lifestyle", "Other Lifestyle"),
+    (r"\b(nachhilfe|deutschkurs|sprachkurs)\b", "Lifestyle", "Education"),
+]
+
+
 def _compile(table: list[tuple[str, str, str]]) -> list[tuple[re.Pattern[str], str, str]]:
     assert all(is_valid_category(m, s) for _, m, s in table), "rule outside the category table"
     return [(re.compile(p, re.I), m, s) for p, m, s in table]
@@ -107,11 +121,13 @@ def _compile(table: list[tuple[str, str, str]]) -> list[tuple[re.Pattern[str], s
 _COMPILED = _compile(RULES)
 _COMPILED_INR = _compile(RULES_INR)
 _COMPILED_NOTES = _compile(NOTES)
+_COMPILED_NOTES_DE = _compile(NOTES_DE)
 
 
-def from_note(note: str) -> tuple[str, str] | None:
+def from_note(note: str, german: bool = False) -> tuple[str, str] | None:
     """Category from the owner's own payment note; with several known words the first one counts."""
-    hits = [(m.start(), main, sub) for p, main, sub in _COMPILED_NOTES if (m := p.search(note or ""))]
+    table = _COMPILED_NOTES_DE if german else _COMPILED_NOTES
+    hits = [(m.start(), main, sub) for p, main, sub in table if (m := p.search(note or ""))]
     return min(hits)[1:] if hits else None
 
 

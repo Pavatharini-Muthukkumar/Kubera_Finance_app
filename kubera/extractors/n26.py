@@ -15,6 +15,7 @@ N26_BIC = "NTSBDEB1XXX"
 # 'PAYEE 14.05.2025 +250,00€'
 _TX = re.compile(r"(.+?)\s+(\d{2}\.\d{2}\.\d{4})\s+([+-]?\d{1,3}(?:\.\d{3})*,\d{2})\s?€")
 _IBAN_LABEL = re.compile(r"IBAN:\s*(DE\d{2}(?:\s?\d{4}){4}\s?\d{2})")
+_OPENING = re.compile(r"Dein alter Kontostand\s*([+-]?\d{1,3}(?:\.\d{3})*,\d{2})\s?€")
 _BALANCE = re.compile(r"Dein neuer Kontostand\s*([+-]?\d{1,3}(?:\.\d{3})*,\d{2})\s?€")
 
 
@@ -69,9 +70,12 @@ def parse_lines(lines: list[str], source: str, config: Config) -> ExtractResult:
             balance = parse_amount(m.group(1))
             break
 
+    old = next((m for line in lines if (m := _OPENING.search(line))), None)
     df = to_frame(rows, iban=iban, account_name=config.account_name(iban, BANK), source=source)
     last_date = df["Booking Date"].max() if len(df) else None
-    return ExtractResult(BANK, iban, df, balance, last_date)
+    return ExtractResult(
+        BANK, iban, df, balance, last_date, opening=parse_amount(old.group(1)) if old else None
+    )
 
 
 def extract(path: str | Path, config: Config) -> ExtractResult:
