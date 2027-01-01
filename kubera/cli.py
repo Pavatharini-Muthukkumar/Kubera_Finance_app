@@ -32,6 +32,7 @@ def _run(args: argparse.Namespace) -> int:
     tx = result.transactions
     tx.to_csv(out / "transactions.csv", index=False)
     result.accounts.to_csv(out / "accounts.csv", index=False)
+    result.statements.to_csv(out / "statements.csv", index=False)
     review = tx[tx["needs_manual_input"]]
     review.to_csv(out / "needs_review.csv", index=False)
 

@@ -11,6 +11,7 @@ import streamlit as st
 from kubera.answers import Answers, month_totals, name_key, parse_choice, questions, title
 from kubera.book import SYMBOLS, load_book
 from kubera.config import Config, load_config
+from kubera.months import find_gaps, load_statements
 from kubera.transfers import month_transfers, own_transfers
 
 SHOWN = 10  # questions at a time
@@ -221,6 +222,8 @@ def main(out: Path) -> None:
         return
     open_count = int(book["needs_manual_input"].sum())
     st.caption(f"{len(book)} bookings, {open_count} without a category. Everything stays on this computer.")
+    for gap in find_gaps(load_statements(out)):
+        st.warning(gap)
     sort, month, correct, mine = st.tabs(["Choose categories", "Month", "Correct a payment", "My answers"])
     with sort:
         sort_tab(book, answers)

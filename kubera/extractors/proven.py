@@ -81,6 +81,8 @@ def to_result(st: AccountStatement, source: str, config: Config) -> ExtractResul
         balance=float(st.closing),
         balance_date=st.period_end.isoformat() if st.period_end else None,
         currency=st.currency,
+        opening=float(st.opening),
+        period_start=st.period_start.isoformat() if st.period_start else None,
     )
 
 
