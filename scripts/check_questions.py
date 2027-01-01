@@ -17,7 +17,17 @@ from pathlib import Path
 import pandas as pd
 from dotenv import load_dotenv
 
-from kubera.ask import FreeQuery, NotUnderstood, Query, Spending, prompt_for, to_query
+from kubera.ask import (
+    ASKED,
+    AskBack,
+    FreeQuery,
+    NotUnderstood,
+    Query,
+    Spending,
+    prompt_for,
+    to_query,
+    understand,
+)
 from kubera.budgets import Budgets
 from kubera.categorize import GeminiUnavailable, Generate, gemini_generator
 from kubera.config import Config, Person, load_config
@@ -25,6 +35,7 @@ from kubera.extractors.common import to_frame
 from kubera.query import find_answer
 from kubera.schema import CATEGORIES
 from kubera.transform import harmonize, mark_excluded
+from kubera.trips import Trip
 
 TODAY = dt.date(2026, 12, 15)
 A, B = "Anna", "Ben"
@@ -62,7 +73,7 @@ def check(generate: Generate) -> list[str]:
         names = {k: v for k, v in names.items() if k in text} | {"Unknown1": "?selvi"}
         try:
             raw = generate(prompt_for(text, CATEGORY_NAMES, TODAY))
-            got: Query | Spending | FreeQuery | None = to_query(raw, names, CATEGORY_NAMES, text)
+            got: object = to_query(raw, names, CATEGORY_NAMES, text)
         except NotUnderstood:
             got = None
         if isinstance(got, (Query, Spending)) and got.first and got.last is None:
@@ -106,9 +117,6 @@ INDIA = [
 ]
 # the numbers that must be in the answer
 FREE: list[tuple[str, set[float]]] = [
-    ("How much did we spend in Italy, by category?", {60.0, 80.0}),
-    ("I was in italz in july, petrol bunk and restaurant spending there", {60.0, 80.0}),
-    ("What is the total of our trip to Italy in July?", {140.0}),
     ("What is our salary per month?", {3000.0}),
     ("What were our three largest payments in November?", {900.0, 120.0, 12.99}),
     ("Did we spend more on groceries in August or September?", {80.0, 100.0}),
@@ -118,6 +126,72 @@ FREE: list[tuple[str, set[float]]] = [
     ("On which day did we pay REWE the most?", {120.0}),
     ("how much interest did we get", {42.0}),
 ]
+
+ITALY = Trip("Italy", "IT")
+# what was said before, the new question, and what it must become; "ask" means: ask the owner first
+TALKS: list[tuple[list[str], str, Query | Spending | Trip | str]] = [
+    ([], "How much did we spend in Italy, by category?", ITALY),
+    ([], "how much i spent in italz", ITALY),
+    ([], "I was in italz in july, petrol bunk and restaurant spending there", ITALY),
+    (
+        [],
+        "What did our trip to Italy from 10 to 17 March cost?",
+        replace(ITALY, first="2026-03-10", last="2026-03-17"),
+    ),
+    ([], "How much did Person1 spend in Italy?", replace(ITALY, person=A)),
+    (
+        ["How much did we spend in Italy?", ASKED + "When were you in Italy?"],
+        "10 to 17 march",
+        replace(ITALY, first="2026-03-10", last="2026-03-17"),
+    ),
+    (
+        ["How much did we spend on groceries in August?"],
+        "and in October?",
+        Spending("Groceries", None, None, "2026-10", "2026-10"),
+    ),
+    (
+        ["How much did Person1 send to Person2 in August?"],
+        "and in november",
+        Query(A, B, False, NOVEMBER, NOVEMBER),
+    ),
+    (
+        ["How much did Person1 send to Person2 in August?"],
+        "what did we spend in november",
+        Spending(None, None, None, NOVEMBER, NOVEMBER),
+    ),
+    ([], "How much did we spend on groceries since we moved to the new flat?", "ask"),
+    ([], "how much on food while my parents were visiting", "ask"),
+    (
+        ["How much on groceries since we moved?", ASKED + "When did you move?"],
+        "in september 2026",
+        Spending("Groceries", None, None, "2026-09", "2026-12"),
+    ),
+]
+
+
+def check_talks(generate: Generate) -> list[str]:
+    """One line per conversation that became something else."""
+    wrong = []
+    for earlier, text, expected in TALKS:
+        said = "\n".join([*earlier, text])
+        names = {k: v for k, v in {"Person1": A, "Person2": B}.items() if k in said}
+        prompt, got = prompt_for(text, CATEGORY_NAMES, TODAY, earlier), object()
+        for _ in range(2):  # like the page: an answer that does not work goes back once
+            try:
+                got = understand(generate(prompt), names, CATEGORY_NAMES, text, earlier)[0]
+                break
+            except NotUnderstood as e:
+                got = e
+                prompt += f"\nYour last answer did not work: {e}. Give a corrected JSON object.\n"
+        if isinstance(got, AskBack) and expected == "ask":
+            continue
+        if isinstance(got, Spending) and got.first and got.last is None:
+            got = replace(got, last="2026-12")
+        if isinstance(got, FreeQuery) and isinstance(expected, (Query, Spending)) and same_as(got, expected):
+            continue
+        if got != expected:
+            wrong.append(f"{' / '.join([*earlier, text])}\n    expected {expected}\n    got      {got}")
+    return wrong
 
 
 def household(state: Path) -> tuple[pd.DataFrame, Config, Path]:
@@ -187,9 +261,12 @@ if __name__ == "__main__":
     model = patient(gemini_generator(load_config().gemini_model))
     failed = check(model)
     print(f"{len(CASES) - len(failed)} of {len(CASES)} questions understood correctly")
+    failed_talks = check_talks(model)
+    print(f"{len(TALKS) - len(failed_talks)} of {len(TALKS)} trips and conversations understood correctly")
     with tempfile.TemporaryDirectory() as folder:
         failed_free = check_free(model, Path(folder))
     print(f"{len(FREE) - len(failed_free)} of {len(FREE)} free questions answered with the right numbers")
     print(f"seconds per question: median {statistics.median(seconds):.0f}, longest {max(seconds):.0f}")
-    print("\n".join(failed + failed_free))
-    sys.exit(1 if failed or failed_free else 0)
+    wrong = failed + failed_talks + failed_free
+    print("\n".join(wrong))
+    sys.exit(1 if wrong else 0)
