@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import sys
 from pathlib import Path
 
@@ -9,7 +10,18 @@ import pandas as pd
 import streamlit as st
 
 from kubera.answers import Answers, month_totals, name_key, parse_choice, questions, title
+from kubera.ask import (
+    EXAMPLES,
+    NotUnderstood,
+    find_people,
+    hide_names,
+    private_words,
+    prompt_for,
+    run_query,
+    to_query,
+)
 from kubera.book import SYMBOLS, load_book
+from kubera.categorize import GeminiUnavailable, gemini_generator
 from kubera.config import Config, load_config
 from kubera.months import find_gaps, load_statements
 from kubera.regular import regular_payments
@@ -209,6 +221,69 @@ def regular_tab(book: pd.DataFrame) -> None:
     )
 
 
+def ask_tab(book: pd.DataFrame, config: Config) -> None:
+    """A question in plain English. The model writes the query, Kubera checks it and counts."""
+    st.caption(
+        "Ask who sent how much to whom. Your question goes to Google Gemini with the names Kubera knows "
+        "replaced; no payment is sent. Kubera does the counting."
+    )
+    if not config.people:
+        st.info("Kubera does not know who you are yet: add yourselves to kubera.toml under [[person]].")
+        return
+    if typed := st.chat_input("Your question", key="question"):
+        st.session_state["asked"] = typed
+    asked = st.session_state.get("asked")
+    if not asked:
+        st.caption("For example: " + " Or: ".join(EXAMPLES))
+        return
+    with st.chat_message("user"):
+        st.text(asked)
+    with st.chat_message("assistant"):
+        question = find_people(asked, config)
+        if not question.mentions:
+            st.text("I found no person I know in this question. Please name who sent or who received.")
+            return
+        choices = {}
+        for word, who in question.unclear.items():
+            choice = st.radio(f'Who is "{word}"?', who, index=None, key=f"who|{asked}|{word}")
+            if choice:
+                choices[word] = choice
+        if len(choices) < len(question.unclear):
+            return
+        hidden, behind = hide_names(question, choices, private_words(book))
+        with st.expander("What Gemini sees"):
+            st.text(hidden)
+        try:
+            query = to_query(model_answer(hidden, config), behind)
+        except KeyError:
+            st.text("This needs a Gemini key: add GEMINI_API_KEY to the .env file, then restart the page.")
+            return
+        except GeminiUnavailable:
+            st.text("Gemini does not answer at the moment. Please try again in a minute.")
+            return
+        except NotUnderstood as e:
+            only = "I can only answer who sent how much to whom."
+            why = str(e) if str(e).startswith("I do not know") else only
+            st.text(f"{why} For example: {EXAMPLES[0]}")
+            return
+        answer = run_query(query, own_transfers(book, config), sorted(book["Month"].unique()))
+        for line in answer.lines:
+            st.text(line)
+        if len(answer.transfers):
+            rows = answer.transfers.copy()
+            rows["Amount"] = [money(a, c) for a, c in zip(rows["Amount"], rows["Currency"], strict=True)]
+            st.dataframe(rows.drop(columns=["Month", "Currency"]), hide_index=True)
+
+
+def model_answer(hidden: str, config: Config) -> str:
+    """Asked once per question: the page runs again on every click."""
+    prompt = prompt_for(hidden, dt.date.today())
+    known: dict[str, str] = st.session_state.setdefault("model answers", {})
+    if prompt not in known:
+        known[prompt] = gemini_generator(config.gemini_model)(prompt)
+    return known[prompt]
+
+
 def answers_tab(book: pd.DataFrame, answers: Answers) -> None:
     labels = {"notes": "Note", "names": "Name", "payments": "One payment"}
     by_id = book.set_index("tx_id")
@@ -240,11 +315,11 @@ def main(out: Path) -> None:
         st.info("No bookings yet. Run `kubera run` first, then reload this page.")
         return
     open_count = int(book["needs_manual_input"].sum())
-    st.caption(f"{len(book)} bookings, {open_count} without a category. Everything stays on this computer.")
+    st.caption(f"{len(book)} bookings, {open_count} without a category. Your bookings stay on this computer.")
     for gap in find_gaps(load_statements(out)):
         st.warning(gap)
-    sort, month, regular, correct, mine = st.tabs(
-        ["Choose categories", "Month", "Regular payments", "Correct a payment", "My answers"]
+    sort, month, regular, chat, correct, mine = st.tabs(
+        ["Choose categories", "Month", "Regular payments", "Ask", "Correct a payment", "My answers"]
     )
     with sort:
         sort_tab(book, answers)
@@ -252,6 +327,8 @@ def main(out: Path) -> None:
         month_tab(book, config, answers)
     with regular:
         regular_tab(book)
+    with chat:
+        ask_tab(book, config)
     with correct:
         correct_tab(book, answers)
     with mine:

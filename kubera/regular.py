@@ -34,7 +34,8 @@ def _line(group: pd.DataFrame, seen_until: pd.Series) -> dict[str, object]:
     amount, before = -float(last["Amount (€)"]), -float(group["Amount (€)"].iloc[-2])
     due = pd.Timestamp(last["Booking Date"]) + pd.Timedelta(days=round(days))
     notes = []
-    if seen_until[last["Reference Account"]] > due + pd.Timedelta(days=tolerance):
+    ended = seen_until[last["Reference Account"]] > due + pd.Timedelta(days=tolerance)
+    if ended:
         notes.append("not paid since, maybe ended")
     if round(amount - before, 2):
         notes.append(f"{'more' if amount > before else 'less'} than last time ({before:,.2f})")
@@ -46,7 +47,7 @@ def _line(group: pd.DataFrame, seen_until: pd.Series) -> dict[str, object]:
         "Category": category,
         "Every": {"Weekly": "week", "Monthly": "month", "Quarterly": "3 months", "Yearly": "year"}[every],
         "Last amount": amount,
-        "Per month": 0.0 if "maybe ended" in " ".join(notes) else round(amount * _MONTH / days, 2),
+        "Per month": 0.0 if ended else round(amount * _MONTH / days, 2),
         "Currency": last["Currency"],
         "Last paid": str(last["Booking Date"]),
         "Next": due.strftime("%Y-%m-%d"),
