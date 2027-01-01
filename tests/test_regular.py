@@ -62,3 +62,11 @@ def test_payments_spread_over_two_runs_are_seen_together(
     at = AppTest.from_string(script, default_timeout=60).run()
     assert not at.exception, at.exception
     assert ("Regular payments per month", "10.00 €") in [(m.label, m.value) for m in at.metric]
+
+
+def test_twice_a_month_is_not_weekly(config: Config) -> None:
+    """Gaps of 7 and 24 days: weekly by the typical gap, but half of the weeks have no payment."""
+    shop = monthly("Market", *[-50] * 4, first=8) + monthly("Market", *[-50] * 4, day=12, first=8)
+    weekly = [(f"2026-10-{d:02d}", -20.0, "Course") for d in (2, 9, 16, 23, 30)]
+    found = lines(config, shop, weekly)
+    assert list(found) == ["Course"] and found["Course"]["Every"] == "week"

@@ -29,6 +29,8 @@ def _frequency(days: list[float]) -> str:
     for name, (period, tol) in FREQUENCIES.items():
         if abs(gaps.median() - period) > max(tol, 0.25 * period):
             continue
+        if len(days) < MIN_REGULAR_SHARE * ((max(days) - min(days)) / period + 1):
+            continue  # too few payments for the time they cover: twice a month is not weekly
         offsets = [d % period for d in days]
         # misses of the grid that fits most payments (each payment tried as the grid's anchor)
         best = min(sum(_off_grid(o, anchor, period, tol) for o in offsets) for anchor in offsets)
