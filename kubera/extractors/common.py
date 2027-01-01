@@ -24,6 +24,7 @@ class ExtractResult:
     warnings: list[str] = field(default_factory=list)
     currency: str = "EUR"
     opening: float | None = None  # the old balance, needed to prove that no booking is missing
+    period_start: str | None = None  # YYYY-MM-DD, if the statement prints it
 
 
 def read_pdf_lines(path: str | Path, max_pages: int | None = None) -> list[str]:

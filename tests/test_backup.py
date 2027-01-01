@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from kubera import answers as module
+from kubera import backup as module
 from kubera.answers import Answers
 from kubera.config import Config, load_config
 

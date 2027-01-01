@@ -13,6 +13,7 @@ from kubera.config import Config
 from kubera.contracts import detect_contracts
 from kubera.extractors import extract_file
 from kubera.extractors.common import ExtractResult
+from kubera.months import find_gaps, statements_table
 from kubera.parsers.common import StatementError
 from kubera.passwords import AskPassword
 from kubera.transform import harmonize
@@ -29,6 +30,7 @@ class RunResult:
     accounts: pd.DataFrame
     transactions_inr: pd.DataFrame
     accounts_inr: pd.DataFrame
+    statements: pd.DataFrame
     skipped: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     duplicates_dropped: int = 0
@@ -90,12 +92,15 @@ def run(
             "(left for review): " + "; ".join(tx.attrs["gemini_rejected"][:5])
         )
     tx = detect_contracts(tx)
+    statements = statements_table(results)
+    warnings += find_gaps(statements)
     rupees = tx["Currency"] == "INR"
     return RunResult(
         transactions=tx[~rupees].reset_index(drop=True),
         accounts=accounts_table([r for r in results if r.currency != "INR"]),
         transactions_inr=tx[rupees].reset_index(drop=True),
         accounts_inr=accounts_table([r for r in results if r.currency == "INR"]),
+        statements=statements,
         skipped=skipped,
         warnings=warnings,
         duplicates_dropped=dropped,
