@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import sys
 from pathlib import Path
 
@@ -36,6 +37,23 @@ ALWAYS, ONCE = "Always for this name", "Only these payments"
 def money(amount: float, currency: str) -> str:
     amount = round(amount, 2) + 0.0  # never "-0.00"
     return f"{amount:,.2f} {SYMBOLS.get(currency, currency)}"
+
+
+def fingerprint(out: Path, config: Config) -> str:
+    """Changes when a statement table, an answer, a remembered category or a setting changes."""
+    digest = hashlib.sha256(repr(config).encode())
+    for path in sorted([*out.glob("*.csv"), *out.glob("*/*.csv"), *config.state_dir.glob("*.json")]):
+        digest.update(f"{path.resolve()}|".encode() + path.read_bytes())
+    return digest.hexdigest()
+
+
+@st.cache_data(max_entries=2, show_spinner="Reading your bookings")
+def cached_tables(state: str, _out: Path, _config: Config) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """All bookings, own transfers and regular payments: worked out again only when ``state`` changes."""
+    book = load_book(_out, _config)
+    if book.empty:
+        return book, book, book
+    return book, own_transfers(book, _config), regular_payments(book)
 
 
 def payments(df: pd.DataFrame) -> None:
@@ -158,8 +176,7 @@ def correct_tab(book: pd.DataFrame, answers: Answers) -> None:
     correct_payment(rows, answers, "correct")
 
 
-def transfers_part(book: pd.DataFrame, config: Config, month: str) -> None:
-    moved = own_transfers(book, config)
+def transfers_part(moved: pd.DataFrame, month: str) -> None:
     summary = month_transfers(moved, month)
     if summary.empty:
         return
@@ -228,7 +245,7 @@ def month_has_open(book: pd.DataFrame, month: str) -> bool:
     return bool(book.loc[book["Month"] == month, "needs_manual_input"].any())
 
 
-def month_tab(book: pd.DataFrame, config: Config, answers: Answers, budgets: Budgets) -> None:
+def month_tab(book: pd.DataFrame, moved: pd.DataFrame, answers: Answers, budgets: Budgets) -> None:
     month = st.selectbox("Month", sorted(book["Month"].unique(), reverse=True), key="month")
     show_budgets([s for s in budgets.status(book, str(month)) if s.level != "fine"])
     for currency in sorted(book.loc[book["Month"] == month, "Currency"].unique()):
@@ -254,12 +271,11 @@ def month_tab(book: pd.DataFrame, config: Config, answers: Answers, budgets: Bud
             listed = rows[(rows["Month"] == month) & (name == picked)]
             payments(listed)
             correct_payment(listed, answers, f"month {currency}")
-    transfers_part(book, config, str(month))
+    transfers_part(moved, str(month))
 
 
-def regular_tab(book: pd.DataFrame) -> None:
+def regular_tab(found: pd.DataFrame) -> None:
     """Subscriptions, insurance, rent: everything that comes back at a steady interval."""
-    found = regular_payments(book)
     if found.empty:
         st.info("No regular payment found yet. Kubera needs at least 3 payments to the same name.")
         return
@@ -365,7 +381,7 @@ def main(out: Path) -> None:
     answers, budgets = Answers(config), Budgets(config)
     if not (answers.backup() and budgets.backup()):
         st.warning(f"Your answers are saved, but not copied to {config.backup_dir}. Is the drive connected?")
-    book = load_book(out, config)
+    book, moved, steady = cached_tables(fingerprint(out, config), out, config)
     if book.empty:
         st.info("No bookings yet. Run `kubera run` first, then reload this page.")
         return
@@ -387,9 +403,9 @@ def main(out: Path) -> None:
     with sort:
         sort_tab(book, answers)
     with month:
-        month_tab(book, config, answers, budgets)
+        month_tab(book, moved, answers, budgets)
     with regular:
-        regular_tab(book)
+        regular_tab(steady)
     with limits:
         budgets_tab(book, answers, budgets)
     with chat:

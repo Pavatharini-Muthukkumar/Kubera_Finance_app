@@ -202,3 +202,20 @@ def test_page_says_when_the_backup_folder_is_missing(folder: Path) -> None:
 
 def test_nothing_open_is_shown_without_a_minus() -> None:
     assert money(-0.0, "EUR") == "0.00 €" and money(-0.001, "EUR") == "0.00 €"
+
+
+def test_a_click_without_a_change_does_not_work_everything_out_again(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loads = []
+    monkeypatch.setattr("kubera.page.load_book", lambda *a: loads.append(1) or load_book(*a))
+    at = page()
+    at.run()
+    assert len(loads) == 1
+    save(at, "notes", "maid", "Household > Maid")  # an answer must show at once
+    assert len(loads) == 2
+    extra = pd.read_csv("out/icici/transactions_inr.csv").assign(tx_id="new-0")
+    (folder / "out" / "axis").mkdir()
+    extra.to_csv("out/axis/transactions_inr.csv", index=False)  # so must a new statement
+    assert at.run().caption[0].value.startswith("5 bookings")
+    assert len(loads) == 3
