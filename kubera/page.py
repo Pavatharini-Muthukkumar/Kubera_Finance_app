@@ -13,21 +13,19 @@ from kubera.answers import Answers, month_totals, name_key, parse_choice, questi
 from kubera.ask import (
     EXAMPLES,
     NotUnderstood,
-    Spending,
+    UnknownPerson,
     categories_to_send,
     find_people,
     hide_names,
     private_words,
     prompt_for,
-    run_query,
-    run_spending,
-    to_query,
 )
 from kubera.book import SYMBOLS, load_book
 from kubera.budgets import Budgets, Status, usual
 from kubera.categorize import GeminiUnavailable, gemini_generator
 from kubera.config import Config, load_config
 from kubera.months import find_gaps, load_statements
+from kubera.query import find_answer
 from kubera.regular import regular_payments
 from kubera.transfers import month_transfers, own_transfers
 
@@ -277,10 +275,10 @@ def regular_tab(book: pd.DataFrame) -> None:
     )
 
 
-def ask_tab(book: pd.DataFrame, config: Config, answers: Answers) -> None:
+def ask_tab(book: pd.DataFrame, config: Config, answers: Answers, out: Path) -> None:
     """A question in plain English. The model writes the query, Kubera checks it and counts."""
     st.caption(
-        "Ask who sent how much to whom, or how much you spent on something. Your question goes to Google "
+        "Ask anything about your payments, transfers, income and budgets. Your question goes to Google "
         "Gemini with the names Kubera knows replaced; no payment is sent. Kubera does the counting."
     )
     if typed := st.chat_input("Your question", key="question"):
@@ -305,38 +303,36 @@ def ask_tab(book: pd.DataFrame, config: Config, answers: Answers) -> None:
         categories = categories_to_send(answers.categories(), config, private)
         with st.expander("What Gemini sees"):
             st.text(hidden)
-            st.caption("Also sent: today's date and the list of categories.")
+            st.caption("Also sent: today's date, the list of categories and the names of the tables.")
+        prompt = prompt_for(hidden, categories, dt.date.today())
         try:
-            query = to_query(model_answer(hidden, categories, config), behind, categories, hidden)
+            found = find_answer(
+                prompt, lambda p: model_answer(p, config), hidden, behind, categories, (book, config, out)
+            )
         except KeyError:
             st.text("This needs a Gemini key: add GEMINI_API_KEY to the .env file, then restart the page.")
             return
         except GeminiUnavailable:
             st.text("Gemini does not answer at the moment. Please try again in a minute.")
             return
-        except NotUnderstood as e:
-            only = (
-                "I can answer who sent how much to whom, and how much you spent on a category or at a shop."
-            )
-            st.text(str(e) if str(e).startswith("I do not know") else only)
+        except UnknownPerson as e:
+            st.text(str(e))
+            return
+        except NotUnderstood:
+            st.text("I could not turn this into a question about your money. Please say it in another way.")
             st.text("For example: " + " Or: ".join(EXAMPLES))
             return
-        if isinstance(query, Spending):
-            answer = run_spending(query, book, config)
-        else:
-            answer = run_query(query, own_transfers(book, config), sorted(book["Month"].unique()))
-        for line in answer.lines:
+        for line in found.lines:
             st.text(line)
-        if len(answer.table):
-            rows = answer.table.copy()
-            rows["Amount"] = [money(a, c) for a, c in zip(rows["Amount"], rows["Currency"], strict=True)]
-            hide = ["Currency"] if isinstance(query, Spending) else ["Month", "Currency"]
-            st.dataframe(rows.drop(columns=hide), hide_index=True)
+        if len(found.table):
+            st.dataframe(found.table, hide_index=True)
+        if found.sql:
+            with st.expander("The query Gemini wrote"):
+                st.code(found.sql, language="sql")
 
 
-def model_answer(hidden: str, categories: list[str], config: Config) -> str:
+def model_answer(prompt: str, config: Config) -> str:
     """Asked once per question: the page runs again on every click."""
-    prompt = prompt_for(hidden, categories, dt.date.today())
     known: dict[str, str] = st.session_state.setdefault("model answers", {})
     if prompt not in known:
         known[prompt] = gemini_generator(config.gemini_model)(prompt)
@@ -397,7 +393,7 @@ def main(out: Path) -> None:
     with limits:
         budgets_tab(book, answers, budgets)
     with chat:
-        ask_tab(book, config, answers)
+        ask_tab(book, config, answers, out)
     with correct:
         correct_tab(book, answers)
     with mine:

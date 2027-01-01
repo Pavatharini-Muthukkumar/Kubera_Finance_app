@@ -69,18 +69,26 @@ kubera page                                      # opens http://127.0.0.1:8501
 | Month | spending per category, limits at 80% or more, money moved between your accounts |
 | Regular payments | subscriptions, insurance, rent: cost per month, price changes, ones that stopped |
 | Budgets | a limit per month for a category |
-| Ask | who sent how much to whom, or how much was spent on a category or at a shop (needs a Gemini key) |
+| Ask | any question about your payments, transfers, income, budgets and balances (needs a Gemini key) |
 | Correct a payment | another category for any payment, once or always |
 | My answers | everything you chose, with a Remove button |
 
 ### How "Ask" works
 
 1. Kubera finds the people in the question. If a last name fits two people, it asks which one.
-2. Gemini gets the question with `Person1` and `Person2` instead of the names, and answers with a small query:
-   from, to, first month, last month. For spending: category, shop, person, first month, last month.
-3. Kubera checks the query, runs it on your bookings and does the counting. Gemini never sees a payment.
+2. Gemini gets the question with `Person1` instead of a name, today's date, the list of categories (without own
+   categories that may hold a name) and the names of the tables. It answers with a query.
+3. Common questions (who sent how much to whom, spending on a category) use a small fixed query. For everything
+   else Gemini writes the SQL itself.
+4. Kubera runs the SQL on a copy of your data in memory. Only reading is possible, names are passed as
+   parameters, and a result that could add euros to rupees is refused. A query that fails goes back to Gemini
+   once, with the reason but without your data.
+5. Kubera shows the result, the query and what may be missing. Gemini never sees a payment or a result.
 
-The list of categories is sent too, without own categories that may hold a name.
+A number can be right and still answer a slightly different question, so read the title above the table.
+
+**Countries:** only easybank card statements print one, at the end of the shop's name. It is the country where the
+shop is registered, so an online shop can show another country than the one you were in.
 
 A name that Kubera knows from neither `kubera.toml` nor your private payments is not replaced. "What Gemini
 sees" under the question shows the exact text. To test the real model with made-up questions:

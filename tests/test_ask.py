@@ -227,7 +227,7 @@ def test_page_explains_what_it_cannot_answer(
     page: Callable[[str], AppTest], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("kubera.page.gemini_generator", lambda model: lambda prompt: raw(about="other"))
-    assert "I can answer who sent how much" in said(page("What is the salary of Max?"))
+    assert "could not turn this into a question" in said(page("Should Max buy shares?"))
 
 
 def test_question_set_for_the_real_model_notices_wrong_queries() -> None:

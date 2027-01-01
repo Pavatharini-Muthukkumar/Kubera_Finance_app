@@ -94,7 +94,7 @@ kubera page                # opens in your browser
 |---|---|
 | **Month and budgets** | spending per category, and a warning when 80% of your limit is used |
 | **Regular payments** | subscriptions, insurance and rent: cost per month, price changes, ones that stopped |
-| **Ask** | "How much did Anna send to Ben in August?" or "How much do we spend on groceries on average each month?" Gemini writes the query from a question with the names replaced, and never sees a payment; Kubera checks it and counts |
+| **Ask** | "How much did Anna send to Ben in August?" "How much do we spend on groceries on average each month?" or "How much did we spend in Italy, by category?" Gemini writes the query from a question with the names replaced, and never sees a payment; Kubera checks it and counts |
 | **Correct a payment** | your choice always wins, also over Gemini |
 
 ![Monthly totals on the local page](docs/page.png)
@@ -169,7 +169,7 @@ kubera run --input examples --out out --no-llm
 | A card's PDF and Excel export together: every booking counts once | working |
 | Money between the owners' accounts: who sent how much to whom | working |
 | Missing statements noticed from month to month | working |
-| Regular payments, monthly budgets and questions in plain English, on the local page | working |
+| Regular payments, monthly budgets and free questions in plain English, on the local page | working |
 | Daily run in the cloud ([AWS Lambda, design](docs/adr/0002-aws-lambda-and-parameter-store.md)) and a phone app | planned |
 
 ## Privacy
@@ -259,7 +259,8 @@ kubera/
   months.py        notices a missing statement
   regular.py       subscriptions: cost per month, changes, ones that stopped
   budgets.py       monthly limits
-  ask.py           a question becomes a checked query on your transfers
+  ask.py           hides the names in a question and checks the query it becomes
+  query.py         runs a free query, read only, on a copy in memory
   backup.py        one copy a day of your answers and limits
   page.py          the local browser page
   passwords.py     asks for the password of a locked PDF
