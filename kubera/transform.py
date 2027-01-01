@@ -130,6 +130,10 @@ def harmonize(frames: list[pd.DataFrame], config: Config) -> pd.DataFrame:
     df["Year"] = dates.dt.year.astype("Int64")
     df["Analyzed Amount"] = df["Amount (€)"].map(lambda a: "Income" if a > 0 else "Expenses")
 
+    for col in ("Main Category", "Subcategory", "Categorised By"):  # only an export brings its own
+        if col in df.columns:
+            df[col] = df[col].fillna("")
+
     patterns = BASE_NOISE + config.noise_patterns
     payee = df["Payee"].map(lambda t: clean_text(t, patterns))
     purpose = df["Purpose"].map(lambda t: clean_text(t, patterns))
