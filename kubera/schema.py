@@ -41,7 +41,7 @@ COLUMNS = [
     "needs_manual_input",
 ]
 
-# Transaction types that can name a private person: decided by rule or by the owner, never sent to Gemini.
+# Transaction types that can name a private person: see kubera/privacy.py for what may be sent.
 UPI = "UPI"
 IMPS = "IMPS"
 PRIVATE_TRANSFER = "Private Transfer"
@@ -70,7 +70,7 @@ CATEGORIES: dict[str, list[str]] = {
     "Leisure": ["Cinema", "Subscription", "Travel", "Games", "Sports"],
     "Baby": ["Kita", "Baby Supplies", "Toys"],
     "Lifestyle": ["Mobile", "Hairdresser", "Gym Membership", "Other Lifestyle", "Education"],
-    "Banking": ["Bank Fees", "Credit Card Statement", "Credit", "Self Transfer"],
+    "Banking": ["Bank Fees", "Credit Card Statement", "Credit", "Cash", "Self Transfer"],
     "Income": ["Salary", "Other Income", "Child Benefit", "Refunds", "Social Benefits"],
     "Government": ["Taxes", "Social Benefits", "Pension"],
     "Mobility": ["Bicycle", "Public Transport", "Shared Mobility", "Taxi"],

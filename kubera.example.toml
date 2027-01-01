@@ -36,3 +36,6 @@ noise_patterns = ['(?i)musterstra(ss|ß)e\s+\d+']
 [gemini]
 model = "gemini-3.8-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"  # first one that answers
 batch_size = 40
+# Names of people stay on this computer. With true, every payment but UPI may be sent: fewer questions for
+# you, but Google sees the names and purposes of your transfers. Never amounts, dates or account numbers.
+send_names = false

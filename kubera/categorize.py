@@ -14,7 +14,7 @@ import pandas as pd
 from kubera import rules
 from kubera.answers import Answers
 from kubera.config import Config
-from kubera.privacy import is_company_transfer, is_private, purpose_words, text_for_model
+from kubera.privacy import is_company_transfer, is_private, purpose_words, text_to_send
 from kubera.schema import CATEGORIES, is_valid_category
 from kubera.transform import mark_excluded
 
@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 # (prompt) -> raw JSON text. Injected so tests and --no-llm runs need no API key.
 Generate = Callable[[str], str]
 
-PROMPT = """You categorise German bank transactions for a personal finance app.
+PROMPT = """You categorise German and Indian bank transactions for a personal finance app.
 
 Allowed categories (Main Category -> Subcategories). Use ONLY these exact pairs:
 {categories}
@@ -32,6 +32,11 @@ Rules:
 - Judge the merchant, the purpose text and any recognisable pattern together.
 - Drugstores (dm, Rossmann, Müller) are Groceries -> Drugstore unless the text clearly says otherwise.
 - Paying off a credit card is Banking -> Credit Card Statement.
+- "(India)" marks a payment in India. Banks there cut names off ("MALABAR GOL" is Malabar Gold, a jeweller),
+  and a hotel is often a restaurant.
+- "(money received)" marks money that came in: an Income pair, or a refund.
+- A line can name a private person. If the words do not say what it was for, answer "" for both fields.
+- Never answer Self Transfer: another part of the app decides that.
 - If nothing fits clearly, answer "" for both fields. Never invent a category.
 
 Transactions (id: text):
@@ -167,7 +172,8 @@ def _ask(
                     if rejected is not None:
                         rejected.append(f"{texts[i]}: {main} -> {sub}")
                     main, sub = "", ""
-                out[i] = (main, sub)
+                # a real payment would vanish from the spending: only the own accounts decide it
+                out[i] = ("", "") if sub == "Self Transfer" else (main, sub)
             return out
         except GeminiUnavailable:
             raise  # the model chain already tried everything
@@ -261,11 +267,12 @@ def categorize(
                 received.add(idx)
 
     cache = CategoryCache(config.state_dir / "category_cache.json")
-    private = is_private(df)
-    askable = [i for i in open_rows() if not private[i] and i not in received]
     owner_names = config.owner_regex()
-    ask_as = {i: text_for_model(df.loc[i], owner_names) for i in askable}
-    texts = sorted({t for t in ask_as.values() if t and cache.get(t) is None})
+    ask_as = {i: text_to_send(df.loc[i], config, owner_names) for i in open_rows()}
+    # an answer to the longer text of an earlier version still counts
+    texts = sorted(
+        {t for i, t in ask_as.items() if t and cache.get(t) is None and not cache.get(str(df.at[i, "text"]))}
+    )
     if max_new_texts is not None:
         texts = texts[:max_new_texts]
     calls = 0
@@ -277,8 +284,12 @@ def categorize(
             cache.put(text, *pair)
         cache.save()
 
-    for idx in open_rows().difference(list(received)):  # a local file: old answers serve private rows too
+    for idx in open_rows().difference(
+        [i for i in received if not ask_as[i]]
+    ):  # a local file: old answers serve private rows too
         cached = cache.get(ask_as.get(idx, "")) or cache.get(str(df.at[idx, "text"] or ""))
+        if cached and cached[0] == "Income" and float(df.loc[idx]["Amount (€)"]) < 0:
+            continue  # the model does not see the amount: money that went out is never income
         if cached:
             source = "gemini" if any(cached) else ""  # Gemini looked and found no fitting category
             df.loc[idx, ["Main Category", "Subcategory", "Categorised By"]] = [*cached, source]
@@ -291,13 +302,23 @@ def categorize(
     return df
 
 
+def waiting_for_model(df: pd.DataFrame, config: Config) -> list[str]:
+    """Exactly the texts that Gemini would get for the payments still open, and has not answered yet."""
+    cache, owner = CategoryCache(config.state_dir / "category_cache.json"), config.owner_regex()
+    found = set()
+    for _, row in df[df["needs_manual_input"]].iterrows():
+        if not cache.get(str(row["text"])):  # an answer that was refused is not asked for again
+            found.add(text_to_send(row, config, owner))
+    return sorted(t for t in found if t and cache.get(t) is None)
+
+
 def rule_agreement(df: pd.DataFrame, config: Config, generate: Generate) -> pd.DataFrame:
     """Ask Gemini about every rule-decided text and compare: the rules' audit.
 
     Returns one row per distinct text with both answers and an ``agree`` flag,
     so the rules can be defended with a number ("rules and Gemini agree on 97%").
     """
-    ruled = df[(df["Categorised By"] == "rule") & ~is_private(df)]
+    ruled = df[(df["Categorised By"] == "rule") & ~is_private(df) & (df["Currency"] == "EUR")]
     texts = sorted(set(ruled["text"]))
     answers, _ = _ask_all(generate, texts, config.gemini_batch_size)
     rows = []

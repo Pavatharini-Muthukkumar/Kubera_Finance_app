@@ -26,7 +26,7 @@ from kubera.ask import (
 )
 from kubera.book import SYMBOLS, load_book
 from kubera.budgets import Budgets, Status, usual
-from kubera.categorize import GeminiUnavailable, gemini_generator
+from kubera.categorize import GeminiUnavailable, categorize, gemini_generator, waiting_for_model
 from kubera.config import Config, load_config
 from kubera.months import find_gaps, load_statements
 from kubera.query import find_answer, with_symbols
@@ -83,7 +83,32 @@ def payments(df: pd.DataFrame) -> None:
     )
 
 
-def sort_tab(book: pd.DataFrame, answers: Answers) -> None:
+def gemini_part(book: pd.DataFrame, config: Config) -> None:
+    """Shops and companies still open: Gemini sorts them with one click, and the owner sees what is sent."""
+    texts = waiting_for_model(book, config)
+    if texts:
+        names = "Names of people can be among them." if config.send_names else "No names of people."
+        st.text(f"Gemini can sort {len(texts)} payees. {names}")
+        with st.expander("What Gemini would see"):
+            st.dataframe(pd.DataFrame({"Text": texts}), hide_index=True)
+        if st.button("Let Gemini sort them", type="primary"):
+            try:
+                with st.spinner("Asking Gemini"):
+                    done = categorize(book, config, gemini_generator(config.gemini_model))
+            except KeyError:
+                st.error(
+                    "This needs a Gemini key: add GEMINI_API_KEY to the .env file, then restart the page."
+                )
+                return
+            if done.attrs["gemini_errors"]:
+                st.session_state["gemini problem"] = True
+            st.rerun()
+    if st.session_state.pop("gemini problem", False):
+        st.warning("Gemini did not answer for all of them. Please try again in a minute.")
+
+
+def sort_tab(book: pd.DataFrame, answers: Answers, config: Config) -> None:
+    gemini_part(book, config)
     accounts = ["All accounts", *sorted(book["Reference Account Name"].unique())]
     account = st.selectbox("Account", accounts, key="account")
     todo = book if account == accounts[0] else book[book["Reference Account Name"] == account]
@@ -503,7 +528,7 @@ def main(out: Path) -> None:
         ]
     )
     with sort:
-        sort_tab(book, answers)
+        sort_tab(book, answers, config)
     with month:
         month_tab(book, moved, answers, budgets)
     with regular:

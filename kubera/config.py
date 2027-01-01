@@ -41,6 +41,7 @@ class Config:
     noise_patterns: list[str] = field(default_factory=list)
     gemini_model: str = DEFAULT_GEMINI_MODELS
     gemini_batch_size: int = 40
+    send_names: bool = False  # the owner allows names of people in all payments but UPI
     state_dir: Path = Path(".kubera")
     backup_dir: Path | None = None  # a second place for the owner's answers, best on another drive
 
@@ -100,6 +101,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         noise_patterns=list(data.get("cleaning", {}).get("noise_patterns", [])),
         gemini_model=os.getenv("KUBERA_GEMINI_MODEL", gemini.get("model", DEFAULT_GEMINI_MODELS)),
         gemini_batch_size=int(gemini.get("batch_size", 40)),
+        send_names=gemini.get("send_names", False) is True,
         backup_dir=Path(data["backup_dir"]) if data.get("backup_dir") else None,
         state_dir=Path(os.getenv("KUBERA_STATE_DIR", data.get("state_dir", ".kubera"))),
     )

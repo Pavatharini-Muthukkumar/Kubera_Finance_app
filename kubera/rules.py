@@ -16,6 +16,7 @@ RULES: list[tuple[str, str, str]] = [
     # paying the card bill, as Barclays and easybank print it: the whole text, so a shop refund
     # ("Gutschrift Zalando") or a transfer from a person is not caught
     (r"^(gutschrift zahlung|per lastschrift dankend erhalten)$", "Banking", "Credit Card Statement"),
+    (r"\b(geldautomat|bargeldauszahlung)\b", "Banking", "Cash"),
     (r"\b(rewe|edeka|aldi|lidl|netto|penny|kaufland|norma|tegut|globus)\b", "Groceries", "Supermarket"),
     (r"\b(dm-drogerie|dm drogerie|rossmann|müller drogerie)\b|^dm\b", "Groceries", "Drugstore"),
     (r"\b(asia markt|indian store|türkischer markt)\b", "Groceries", "International Grocery"),
@@ -60,6 +61,7 @@ RULES: list[tuple[str, str, str]] = [
 RULES_INR: list[tuple[str, str, str]] = [
     (r"\bwtax\.pd\b", "Government", "Taxes"),  # tax the bank withholds from NRO interest
     (r"\bint\.pd\b|\bint on sb ac\b|\binterest paid till\b", "Income", "Other Income"),  # bank interest
+    (r"\bnfs cash wdl\b|\batm wdl\b", "Banking", "Cash"),
     (r"\b(dr card charges|amc pins charges)\b", "Banking", "Bank Fees"),
     # ICICI cuts shop names at 11 characters: only names that are still clear are listed
     (r"\b(clinic|hospital|eye cen\w*)\b", "Health", "Doctor"),
@@ -69,12 +71,14 @@ RULES_INR: list[tuple[str, str, str]] = [
     (r"\b(swiggy|zomato)\b", "Dining Out", "Delivery"),
     (r"\b(uber|olacabs|ola cabs|ani technologies|rapido)\b", "Mobility", "Taxi"),
     (r"\b(irctc|redbus|indian railways)\b", "Mobility", "Public Transport"),
-    (r"\b(makemytrip|goibibo|cleartrip|indigo airlines)\b", "Leisure", "Travel"),
+    (r"\b(makemytrip|goibibo|cleartrip|indigo airlines?)\b|\bair ?india", "Leisure", "Travel"),
     (r"\b(netflix|spotify|hotstar)\b", "Leisure", "Subscription"),
     (r"\b(bookmyshow|pvr)\b", "Leisure", "Cinema"),
     (r"\b(amazon|flipkart|meesho)\b", "Shopping", "Online Shopping"),
     (r"\b(myntra|ajio)\b", "Shopping", "Clothing"),
     (r"\b(zerodha|groww)\b", "Savings", "Investments"),
+    (r"^sid-td\b", "Savings", "Savings Account"),  # Axis: into a fixed deposit
+    (r"\bmalabar gol|\bjewell?er", "Shopping", "Other Shopping"),
     (r"\b(apollo pharmacy|pharmeasy|netmeds)\b", "Health", "Pharmacy"),
 ]
 
