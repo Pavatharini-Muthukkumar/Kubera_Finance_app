@@ -9,7 +9,7 @@ import pandas as pd
 
 from kubera.contracts import FREQUENCIES, detect_contracts
 
-COLUMNS = ["Name", "Category", "Every", "Last amount", "Per month", "Currency", "Last paid", "Next", "Note"]
+COLUMNS = ["Name", "Every", "Last amount", "Per month", "Next", "Note", "Category", "Last paid", "Currency"]
 _MONTH = FREQUENCIES["Monthly"][0]
 
 

@@ -13,6 +13,7 @@ from kubera import cli
 from kubera.answers import Answers
 from kubera.book import load_book
 from kubera.config import Config, load_config
+from kubera.page import money
 
 SCRIPT = "from pathlib import Path\nfrom kubera.page import main\nmain(Path('out'))\n"
 
@@ -197,3 +198,7 @@ def test_page_says_when_the_backup_folder_is_missing(folder: Path) -> None:
     Path("kubera.toml").write_text('backup_dir = "blocked/backup"\n', encoding="utf-8")
     at = save(page(), "notes", "maid", "Household > Maid")
     assert "not copied" in at.warning[0].value and "1 without a category" in at.caption[0].value
+
+
+def test_nothing_open_is_shown_without_a_minus() -> None:
+    assert money(-0.0, "EUR") == "0.00 €" and money(-0.001, "EUR") == "0.00 €"

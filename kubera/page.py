@@ -33,6 +33,7 @@ ALWAYS, ONCE = "Always for this name", "Only these payments"
 
 
 def money(amount: float, currency: str) -> str:
+    amount = round(amount, 2) + 0.0  # never "-0.00"
     return f"{amount:,.2f} {SYMBOLS.get(currency, currency)}"
 
 

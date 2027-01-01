@@ -44,9 +44,7 @@ def check(generate: Generate) -> list[str]:
         except NotUnderstood:
             got = None
         if got and got.first == "2026-01" and got.last in (None, "2026-12"):
-            got = replace(
-                got, last="2026-12"
-            )  # "this year": until today or until December
+            got = replace(got, last="2026-12")  # "this year": until today or until December
         if got != expected:
             wrong.append(f"{text}\n    expected {expected}\n    got      {got}")
     return wrong
