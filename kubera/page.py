@@ -86,6 +86,61 @@ def sort_tab(book: pd.DataFrame, answers: Answers) -> None:
         st.caption(f"{len(asked) - SHOWN} more appear as you save these.")
 
 
+def correct_payment(rows: pd.DataFrame, answers: Answers, place: str) -> None:
+    """Move one of these payments to another category. ``place`` keeps the same form apart on two tabs."""
+    by_id = rows.set_index("tx_id")
+    records = by_id.to_dict("index")
+
+    def label(tx_id: str) -> str:
+        r = records[tx_id]
+        now = f"{r['Main Category']} > {r['Subcategory']}" if r["Main Category"] else "no category"
+        return f"{r['Booking Date']}  {money(float(r['Amount (€)']), r['Currency'])}  {r['Payee']}  ({now})"
+
+    tx_id = st.selectbox(
+        f"Payment to correct ({len(rows)} found)",
+        by_id.index,
+        index=None,
+        format_func=label,
+        key=f"{place} payment",
+    )
+    if tx_id is None:
+        return
+    categories = answers.categories()
+    with st.form(place, border=True):
+        choice = st.selectbox(
+            "Right category",
+            [f"{main} > {sub}" for main, sub in categories],
+            index=None,
+            placeholder="Choose one, or type a new one like Household > Maid",
+            accept_new_options=True,
+            key=f"{place} category",
+        )
+        scope = st.radio("Use it", ["Only this payment", ALWAYS], horizontal=True, key=f"{place} scope")
+        if st.form_submit_button("Save", type="primary"):
+            pair = parse_choice(str(choice or ""), categories)
+            if pair is None:
+                st.error("Choose a category, or type a new one like this: Household > Maid")
+                return
+            if scope == ALWAYS:
+                answers.learn("names", name_key(by_id.loc[tx_id]), pair)
+            answers.learn("payments", str(tx_id), pair)
+            st.rerun()
+
+
+def correct_tab(book: pd.DataFrame, answers: Answers) -> None:
+    """Any payment can get another category here, whoever decided it."""
+    st.caption("Wrong category? Find the payment and choose the right one. Your choice always wins.")
+    month = st.selectbox("Month", sorted(book["Month"].unique(), reverse=True), key="correct month")
+    words = st.text_input("Name contains", key="correct name").strip().lower()
+    rows = book[book["Month"] == month]
+    if words:
+        rows = rows[rows["Payee"].str.lower().str.contains(words, regex=False)]
+    if rows.empty:
+        st.info("No payment found in this month.")
+        return
+    correct_payment(rows, answers, "correct")
+
+
 def transfers_part(book: pd.DataFrame, config: Config, month: str) -> None:
     moved = own_transfers(book, config)
     summary = month_transfers(moved, month)
@@ -106,7 +161,7 @@ def transfers_part(book: pd.DataFrame, config: Config, month: str) -> None:
         st.dataframe(rows.drop(columns=["Month", "Currency"]), hide_index=True)
 
 
-def month_tab(book: pd.DataFrame, config: Config) -> None:
+def month_tab(book: pd.DataFrame, config: Config, answers: Answers) -> None:
     month = st.selectbox("Month", sorted(book["Month"].unique(), reverse=True), key="month")
     for currency in sorted(book.loc[book["Month"] == month, "Currency"].unique()):
         rows = book[book["Currency"] == currency]
@@ -128,53 +183,10 @@ def month_tab(book: pd.DataFrame, config: Config) -> None:
         )
         if picked:
             name = rows["Main Category"] + " > " + rows["Subcategory"]
-            payments(rows[(rows["Month"] == month) & (name == picked)])
+            listed = rows[(rows["Month"] == month) & (name == picked)]
+            payments(listed)
+            correct_payment(listed, answers, f"month {currency}")
     transfers_part(book, config, str(month))
-
-
-def correct_tab(book: pd.DataFrame, answers: Answers) -> None:
-    """Any payment can get another category here, also one that a rule or Gemini decided."""
-    st.caption("Wrong category? Find the payment and choose the right one. Your choice always wins.")
-    month = st.selectbox("Month", sorted(book["Month"].unique(), reverse=True), key="correct month")
-    words = st.text_input("Name contains", key="correct name").strip().lower()
-    rows = book[book["Month"] == month]
-    if words:
-        rows = rows[rows["Payee"].str.lower().str.contains(words, regex=False)]
-    if rows.empty:
-        st.info("No payment found in this month.")
-        return
-    by_id = rows.set_index("tx_id")
-
-    def label(tx_id: str) -> str:
-        r = by_id.loc[tx_id]
-        now = f"{r['Main Category']} > {r['Subcategory']}" if r["Main Category"] else "no category"
-        return f"{r['Booking Date']}  {money(float(r['Amount (€)']), r['Currency'])}  {r['Payee']}  ({now})"
-
-    tx_id = st.selectbox(
-        f"Payment ({len(rows)} found)", by_id.index, index=None, format_func=label, key="correct payment"
-    )
-    if tx_id is None:
-        return
-    categories = answers.categories()
-    with st.form("correct", border=True):
-        choice = st.selectbox(
-            "Right category",
-            [f"{main} > {sub}" for main, sub in categories],
-            index=None,
-            placeholder="Choose one, or type a new one like Household > Maid",
-            accept_new_options=True,
-            key="correct category",
-        )
-        scope = st.radio("Use it", ["Only this payment", ALWAYS], horizontal=True, key="correct scope")
-        if st.form_submit_button("Save", type="primary"):
-            pair = parse_choice(str(choice or ""), categories)
-            if pair is None:
-                st.error("Choose a category, or type a new one like this: Household > Maid")
-                return
-            if scope == ALWAYS:
-                answers.learn("names", name_key(by_id.loc[tx_id]), pair)
-            answers.learn("payments", str(tx_id), pair)
-            st.rerun()
 
 
 def answers_tab(book: pd.DataFrame, answers: Answers) -> None:
@@ -211,7 +223,7 @@ def main(out: Path) -> None:
     with sort:
         sort_tab(book, answers)
     with month:
-        month_tab(book, config)
+        month_tab(book, config, answers)
     with correct:
         correct_tab(book, answers)
     with mine:

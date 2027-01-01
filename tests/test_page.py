@@ -128,6 +128,19 @@ def test_month_shows_who_sent_what_to_whom(folder: Path) -> None:
     assert tables[0]["To"].tolist() == ["Driver A"] and tables[0]["Amount"].tolist() == ["180.00 ₹"]
 
 
+@pytest.mark.parametrize("decided_by", ["gemini", "rule", "note", "own-account rule", "you", ""])
+def test_any_category_can_be_moved_to_another_whoever_decided_it(folder: Path, decided_by: str) -> None:
+    saved = pd.read_csv("out/hdfc/transactions_inr.csv", keep_default_na=False)
+    row = saved["Payee"] == "C *x* <b>"
+    pair = ["Shopping", "Household"] if decided_by else ["", ""]
+    saved.loc[row, ["Main Category", "Subcategory", "Categorised By"]] = [*pair, decided_by]
+    saved.to_csv("out/hdfc/transactions_inr.csv", index=False)
+    correct(page(), "*x*", "Housing > Furniture", "Only this payment")
+    book = load_book(folder / "out", load_config()).set_index("Payee")
+    assert book.at["C *x* <b>", "Subcategory"] == "Furniture"
+    assert book.at["C *x* <b>", "Categorised By"] == "you"
+
+
 def correct(at: AppTest, payee: str, category: str, scope: str) -> AppTest:
     at.text_input(key="correct name").set_value(payee).run()
     menu = at.selectbox(key="correct payment")
@@ -165,3 +178,15 @@ def test_category_a_rule_decided_can_be_corrected(folder: Path) -> None:
     book = load_book(folder / "out", load_config()).set_index("Payee")
     assert book.at["DRIVER A", "Subcategory"] == "Public Transport"
     assert book.at["DRIVER B", "Subcategory"] == "Taxi"
+
+
+def test_payment_can_be_corrected_right_where_the_month_lists_it(folder: Path) -> None:
+    at = page()
+    at.selectbox(key="show|INR").set_value("Mobility > Taxi").run()
+    at.selectbox(key="month INR payment").select_index(0).run()
+    at.selectbox(key="month INR category").set_value("Leisure > Travel")
+    next(b for b in at.button if b.form_id == "month INR").click()
+    at.run()
+    assert not at.exception, at.exception
+    book = load_book(folder / "out", load_config())
+    assert sorted(book.loc[book["Payee"].str.startswith("DRIVER"), "Subcategory"]) == ["Taxi", "Travel"]
