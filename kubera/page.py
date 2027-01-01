@@ -213,6 +213,8 @@ def main(out: Path) -> None:
     st.title("Kubera")
     config = load_config()
     answers = Answers(config)
+    if not answers.backup():
+        st.warning(f"Your answers are saved, but not copied to {config.backup_dir}. Is the drive connected?")
     book = load_book(out, config)
     if book.empty:
         st.info("No bookings yet. Run `kubera run` first, then reload this page.")

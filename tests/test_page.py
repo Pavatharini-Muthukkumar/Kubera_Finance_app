@@ -190,3 +190,10 @@ def test_payment_can_be_corrected_right_where_the_month_lists_it(folder: Path) -
     assert not at.exception, at.exception
     book = load_book(folder / "out", load_config())
     assert sorted(book.loc[book["Payee"].str.startswith("DRIVER"), "Subcategory"]) == ["Taxi", "Travel"]
+
+
+def test_page_says_when_the_backup_folder_is_missing(folder: Path) -> None:
+    Path("blocked").write_text("not a folder")
+    Path("kubera.toml").write_text('backup_dir = "blocked/backup"\n', encoding="utf-8")
+    at = save(page(), "notes", "maid", "Household > Maid")
+    assert "not copied" in at.warning[0].value and "1 without a category" in at.caption[0].value

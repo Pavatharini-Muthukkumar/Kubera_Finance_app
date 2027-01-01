@@ -1,6 +1,11 @@
 # Copy to kubera.toml (git-ignored) and fill in your own details.
 # Everything personal lives here, never in the code.
 
+# A copy of your answers and corrections, one file per day you change something. Use another drive, never a
+# folder that is uploaded to GitHub: the file contains names. To restore one, copy it back to
+# .kubera/my_answers.json.
+# backup_dir = "E:/kubera_backup"
+
 [owner]
 # Your names as banks print them. Transfers between these names, or to one of
 # your own IBANs, are classified as Banking -> Self Transfer and excluded from

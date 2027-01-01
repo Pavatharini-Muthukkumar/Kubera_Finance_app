@@ -42,6 +42,7 @@ class Config:
     gemini_model: str = DEFAULT_GEMINI_MODELS
     gemini_batch_size: int = 40
     state_dir: Path = Path(".kubera")
+    backup_dir: Path | None = None  # a second place for the owner's answers, best on another drive
 
     def account_name(self, iban: str, bank: str) -> str:
         if iban in self.account_names:
@@ -99,5 +100,6 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         noise_patterns=list(data.get("cleaning", {}).get("noise_patterns", [])),
         gemini_model=os.getenv("KUBERA_GEMINI_MODEL", gemini.get("model", DEFAULT_GEMINI_MODELS)),
         gemini_batch_size=int(gemini.get("batch_size", 40)),
+        backup_dir=Path(data["backup_dir"]) if data.get("backup_dir") else None,
         state_dir=Path(os.getenv("KUBERA_STATE_DIR", data.get("state_dir", ".kubera"))),
     )
