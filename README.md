@@ -11,7 +11,7 @@
 ![Types: mypy strict](https://img.shields.io/badge/types-mypy%20strict-blue)
 ![Lint: ruff](https://img.shields.io/badge/lint-ruff-blue)
 
-[**Live demo**](https://kuberafinanceapp.streamlit.app/) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Design decisions](docs/adr)
+[**Live demo**](https://kuberafinanceapp.streamlit.app/) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Guide](docs/guide.md) · [Design decisions](docs/adr)
 
 </div>
 
@@ -87,8 +87,15 @@ neither a rule nor a model can know it was a cab. The payment note can: write `c
 your own category for it, such as *Household > Maid*, and it is remembered on your computer.
 
 ```bash
-kubera page                # choose categories and see each month, in your browser
+kubera page                # opens in your browser
 ```
+
+| On the page | |
+|---|---|
+| **Month and budgets** | spending per category, and a warning when 80% of your limit is used |
+| **Regular payments** | subscriptions, insurance and rent: cost per month, price changes, ones that stopped |
+| **Ask** | "How much did Anna send to Ben in August?" Gemini writes the query from a question with the names replaced, and never sees a payment; Kubera checks it and counts |
+| **Correct a payment** | your choice always wins, also over Gemini |
 
 ![Monthly totals on the local page](docs/page.png)
 *The local page with made-up data. It listens on 127.0.0.1 only, so no other device can open it.
@@ -161,11 +168,13 @@ kubera run --input examples --out out --no-llm
 | Balance check for DKB, N26 and Deutsche Bank PDFs | working |
 | A card's PDF and Excel export together: every booking counts once | working |
 | Money between the owners' accounts: who sent how much to whom | working |
+| Missing statements noticed from month to month | working |
+| Regular payments, monthly budgets and questions in plain English, on the local page | working |
 | Daily run in the cloud ([AWS Lambda, design](docs/adr/0002-aws-lambda-and-parameter-store.md)) and a phone app | planned |
 
 ## Privacy
 
-Statements, `samples/`, outputs, `.env`, `kubera.toml`, your answers and the category cache are git-ignored. The
+Statements, `samples/`, outputs, `.env`, `kubera.toml`, your answers, your limits and the category cache are git-ignored. The
 repository contains only code and synthetic examples. The readers run entirely on your own machine.
 
 Gemini, unless you switch it off, receives the payee and purpose text of bookings no rule could decide. It
@@ -173,6 +182,9 @@ never receives rupee bookings, UPI payments, Trade Republic transfers, or German
 be a person. For a transfer to a company it gets only the company's name. Amounts, European IBANs and your own
 names from `kubera.toml` are removed first. The text of card payments and direct debits is sent and can still
 contain a reference number. `kubera run --no-llm` keeps everything local.
+
+A question on the **Ask** tab also goes to Gemini. Names from `kubera.toml` and names of your private payees
+are replaced first, and no payment is sent. A name Kubera has never seen stays in the question.
 
 ## Setup and reference
 
@@ -244,13 +256,19 @@ kubera/
   transfers.py     money between the owners' accounts, each transfer once
   answers.py       your notes, answers and own categories
   book.py          all banks together, for the totals
+  months.py        notices a missing statement
+  regular.py       subscriptions: cost per month, changes, ones that stopped
+  budgets.py       monthly limits
+  ask.py           a question becomes a checked query on your transfers
+  backup.py        one copy a day of your answers and limits
   page.py          the local browser page
   passwords.py     asks for the password of a locked PDF
   contracts.py     recurring payment detection
   pipeline.py      the stages as one call
   upload.py        Supabase upsert
   cli.py           `kubera` command
-scripts/           check_samples.py: check a folder of your own statements
+scripts/           check_samples.py: your own statements; check_questions.py: the real model
+docs/guide.md      architecture, how to run, how to fix problems
 docs/adr/          decision records: why it is built this way
 sql/schema.sql     tables and dashboard views
 tests/             synthetic statements, no real data
