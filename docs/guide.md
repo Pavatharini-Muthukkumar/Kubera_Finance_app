@@ -17,7 +17,7 @@ flowchart TB
         P -->|"you choose or correct"| A
         A -->|"one copy a day"| K[("backup_dir")]
     end
-    C <-->|"shop text, no names of people"| G["Gemini"]
+    C <-->|"shop text, names of people only if you allow it"| G["Gemini"]
     P <-->|"your question, names replaced"| G
     O -->|"euros, only with --upload"| D[("Supabase")]
 ```
@@ -40,7 +40,7 @@ The first one that has an answer wins:
 | 3 | The payment note | `cab` |
 | 4 | Your choice for the name | "Always Furniture for this shop" |
 | 5 | Merchant rule | REWE is Supermarket |
-| 6 | Gemini, if the text cannot name a person | an unknown local shop |
+| 6 | Gemini, if the text may be sent | an unknown local shop |
 | 7 | You are asked once | a private name |
 
 ### Where your data is
@@ -53,6 +53,7 @@ All of it is git-ignored.
 | `.env` | keys for Gemini and Supabase |
 | `.kubera/my_answers.json` | your answers, notes and corrections |
 | `.kubera/budgets.json` | your limits per month |
+| `.kubera/trips.json` | what you added to a trip or took out of it |
 | `.kubera/category_cache.json` | what Gemini answered, so no text is asked twice |
 | `out/` | results of each run; one folder per bank is fine, the page adds them up |
 
@@ -65,7 +66,7 @@ kubera page                                      # opens http://127.0.0.1:8501
 
 | Tab on the page | What it does |
 |---|---|
-| Choose categories | asks about payments nobody could decide; press Save once per question |
+| Choose categories | "Let Gemini sort them" for shops and companies, then asks you about the rest; press Save once per question |
 | Month | spending per category, limits at 80% or more, money moved between your accounts |
 | Regular payments | subscriptions, insurance, rent: cost per month, price changes, ones that stopped |
 | Budgets | a limit per month for a category |
@@ -86,6 +87,14 @@ kubera page                                      # opens http://127.0.0.1:8501
 5. Kubera shows the result, the query and what may be missing. Gemini never sees a payment or a result.
 
 A number can be right and still answer a slightly different question, so read the title above the table.
+
+**When something is missing, it asks.** For example "When did you move?" Your next message is the answer. Short
+follow-ups such as "and in October?" work too. It asks at most twice.
+
+**Trips:** ask "How much did we spend in Italy?" and choose the first and the last day. Kubera counts the payments
+on these days, leaves out costs at home such as rent, and suggests what may also belong to the trip: travel
+bookings up to 180 days before, and card payments in that country up to 5 days after. You tick the right ones, and
+they are remembered in `.kubera/trips.json`.
 
 **Countries:** only easybank card statements print one, at the end of the shop's name. It is the country where the
 shop is registered, so an online shop can show another country than the one you were in.
