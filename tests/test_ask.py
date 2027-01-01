@@ -8,11 +8,23 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 from test_transfers import frame
 
-from kubera.ask import NotUnderstood, Query, find_people, hide_names, prompt_for, run_query, to_query
+from kubera.ask import (
+    NotUnderstood,
+    Query,
+    Spending,
+    categories_to_send,
+    find_people,
+    hide_names,
+    prompt_for,
+    run_query,
+    run_spending,
+    to_query,
+)
 from kubera.config import Config, Person
 from kubera.transfers import own_transfers
 from kubera.transform import harmonize
@@ -66,7 +78,7 @@ def test_no_known_name_or_account_number_reaches_the_model(family: Config) -> No
     hidden, behind = hide_names(question, {"doe": "Doe"}, ["selvi", "august", "money"])
     assert hidden == "Did Person1 send Person2 or Unknown1 money from # in August?"
     assert behind == {"Person1": "Max Muster", "Person2": "Doe", "Unknown1": "?selvi"}
-    sent = prompt_for(hidden, dt.date(2026, 12, 1)).lower()
+    sent = prompt_for(hidden, ["Groceries"], dt.date(2026, 12, 1)).lower()
     assert not any(name in sent for name in ("max", "muster", "jane", "doe ", "selvi", "123456789"))
 
 
@@ -215,8 +227,7 @@ def test_page_explains_what_it_cannot_answer(
     page: Callable[[str], AppTest], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("kubera.page.gemini_generator", lambda model: lambda prompt: raw(about="other"))
-    assert "only answer who sent how much" in said(page("How much did Max spend on food?"))
-    assert "no person I know" in said(page("How much on food?"))
+    assert "I can answer who sent how much" in said(page("What is the salary of Max?"))
 
 
 def test_question_set_for_the_real_model_notices_wrong_queries() -> None:
@@ -227,3 +238,84 @@ def test_question_set_for_the_real_model_notices_wrong_queries() -> None:
     spec.loader.exec_module(script)
     refused = [text for text, expected in script.CASES if expected is None]
     assert len(script.check(lambda prompt: raw(about="other"))) == len(script.CASES) - len(refused)
+
+
+def spend(**query: object) -> str:
+    empty = {"category": None, "shop": None, "person": None, "first_month": None, "last_month": None}
+    return json.dumps({"about": "spending", **empty, **query})
+
+
+def test_spending_query_is_checked() -> None:
+    def check(answer: str, hidden: str = "", behind: dict[str, str] | None = None) -> object:
+        return to_query(answer, behind or {}, ["Groceries"], hidden)
+
+    assert check(spend(category="Groceries")) == Spending("Groceries", None, None, None, None)
+    unknown = check(spend(shop="Unknown1"), "How much at Unknown1?", {"Unknown1": "?rewe"})
+    assert unknown == Spending(None, "rewe", None, None, None)
+    for wrong in (spend(category="Food"), spend(shop="Lidl"), spend(shop=""), spend(shop=5)):
+        with pytest.raises(NotUnderstood):
+            check(wrong, "How much at Aldi?")
+    with pytest.raises(NotUnderstood):  # the model forgot whose spending was asked for
+        check(spend(category="Groceries"), behind={"Person1": "Max Muster"})
+
+
+def test_category_words_are_not_hidden_and_own_categories_with_a_name_stay_here(family: Config) -> None:
+    question = find_people("how much spent in groceries on average each month", family)
+    assert hide_names(question, {}, ["groceries", "month", "average"])[0] == question.text
+    own = [("Groceries", "Drugstore"), ("Household", "Maid"), ("Household", "Selvi"), ("Gifts", "Jane")]
+    assert categories_to_send(own, family, {"selvi"}) == [
+        "Groceries",
+        "Groceries > Drugstore",
+        "Household",
+        "Household > Maid",
+    ]
+
+
+def household(config: Config) -> pd.DataFrame:
+    max_ = [("2026-09-03", -90.0, "REWE"), ("2026-10-03", -50.0, "REWE"), ("2026-10-09", 20.0, "REWE")]
+    max_ += [("2026-11-03", -8.0, "Kiosk"), ("2026-11-04", -500.0, "Jane Doe")]
+    jane = frame("N26", "1", "EUR", ("2026-10-05", -30.0, "REWE"))
+    rupees = frame("DKB", "3", "INR", ("2026-10-09", -900.0, "REWE"))
+    book = harmonize([frame("DKB", "2", "EUR", *max_), jane, rupees], config)
+    shop = book["Payee"] == "REWE"
+    book.loc[shop, ["Main Category", "Subcategory"]] = ["Groceries", "Supermarket"]
+    book.loc[shop, "needs_manual_input"] = False
+    return book
+
+
+def test_average_counts_months_without_a_purchase_and_keeps_currencies_apart(family: Config) -> None:
+    result = run_spending(Spending("Groceries", None, None, None, None), household(family), family)
+    assert result.lines == [
+        "You spent 150.00 € on Groceries from 2026-09 to 2026-11, on average 50.00 € a month (3 months).",
+        "8.00 € has no category yet, so the real number may be higher.",
+        "You spent 900.00 ₹ on Groceries in 2026-10.",
+        "Counted from these accounts: DKB …2, DKB …3, N26 …1.",
+    ]
+    assert result.table["Amount"].tolist() == [90.0, 60.0, 0.0, 900.0]
+
+
+def test_spending_of_one_person_at_a_shop_and_of_nothing(family: Config) -> None:
+    book = household(family)
+    jane = run_spending(Spending("Groceries", None, "Jane Doe", None, None), book, family)
+    assert jane.lines[0] == "Jane Doe spent 30.00 € on Groceries in 2026-10."
+    kiosk = run_spending(Spending(None, "kiosk", None, "2026-11", "2026-11"), book, family)
+    assert kiosk.lines[0] == "You spent 8.00 € at kiosk in 2026-11."  # without a category, still found
+    total = run_spending(Spending(None, None, None, "2026-11", "2026-11"), book, family)
+    assert total.lines[0] == "I found no spending in this time."  # the 500 to Jane is not spending
+    later = run_spending(Spending("Groceries", None, None, "2027-01", "2027-01"), book, family)
+    assert later.lines[-1] == "Counted from these accounts: none in this time."
+
+
+def test_page_answers_a_spending_question_without_a_person(
+    page: Callable[[str], AppTest], monkeypatch: pytest.MonkeyPatch, family: Config
+) -> None:
+    household(family).assign(**{"Categorised By": "gemini"}).to_csv("out/transactions.csv", index=False)
+    monkeypatch.setattr("kubera.page.gemini_generator", lambda m: lambda prompt: spend(category="Groceries"))
+    text = said(page("how much spent in groceries on average each month"))
+    assert "on average 50.00 € a month (3 months)" in text
+
+
+def test_a_budget_question_is_not_answered_with_spending_and_income_is_not_offered(family: Config) -> None:
+    with pytest.raises(NotUnderstood):
+        to_query(spend(category="Groceries"), {}, ["Groceries"], "What is the budget for food?")
+    assert categories_to_send([("Income", "Salary"), ("Car", "Fuel")], family, set()) == ["Car", "Car > Fuel"]

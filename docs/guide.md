@@ -69,7 +69,7 @@ kubera page                                      # opens http://127.0.0.1:8501
 | Month | spending per category, limits at 80% or more, money moved between your accounts |
 | Regular payments | subscriptions, insurance, rent: cost per month, price changes, ones that stopped |
 | Budgets | a limit per month for a category |
-| Ask | "How much did Anna send to Ben in August?" (needs a Gemini key) |
+| Ask | who sent how much to whom, or how much was spent on a category or at a shop (needs a Gemini key) |
 | Correct a payment | another category for any payment, once or always |
 | My answers | everything you chose, with a Remove button |
 
@@ -77,8 +77,10 @@ kubera page                                      # opens http://127.0.0.1:8501
 
 1. Kubera finds the people in the question. If a last name fits two people, it asks which one.
 2. Gemini gets the question with `Person1` and `Person2` instead of the names, and answers with a small query:
-   from, to, first month, last month.
-3. Kubera checks the query, runs it on your transfers and does the counting. Gemini never sees a payment.
+   from, to, first month, last month. For spending: category, shop, person, first month, last month.
+3. Kubera checks the query, runs it on your bookings and does the counting. Gemini never sees a payment.
+
+The list of categories is sent too, without own categories that may hold a name.
 
 A name that Kubera knows from neither `kubera.toml` nor your private payments is not replaced. "What Gemini
 sees" under the question shows the exact text. To test the real model with made-up questions:

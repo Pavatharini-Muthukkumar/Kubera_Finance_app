@@ -11,14 +11,18 @@ from dataclasses import replace
 
 from dotenv import load_dotenv
 
-from kubera.ask import NotUnderstood, Query, prompt_for, to_query
+from kubera.ask import NotUnderstood, Query, Spending, prompt_for, to_query
 from kubera.categorize import Generate, gemini_generator
 from kubera.config import load_config
+from kubera.schema import CATEGORIES
 
 TODAY = dt.date(2026, 12, 15)
 A, B = "Anna", "Ben"
+CATEGORY_NAMES = [
+    n for m, subs in CATEGORIES.items() if m != "Income" for n in (m, *(f"{m} > {s}" for s in subs))
+]
 AUGUST, NOVEMBER = "2026-08", "2026-11"
-CASES: list[tuple[str, Query | None]] = [
+CASES: list[tuple[str, Query | Spending | None]] = [
     ("How much did Person1 send to Person2 in August?", Query(A, B, False, AUGUST, AUGUST)),
     ("how much monez did Person1 sent Person2 last month", Query(A, B, False, NOVEMBER, NOVEMBER)),
     ("What did Person1 get from Person2 in November 2026?", Query(B, A, False, NOVEMBER, NOVEMBER)),
@@ -29,8 +33,16 @@ CASES: list[tuple[str, Query | None]] = [
     ("How much did Person1 move between Person1 own accounts in August", Query(A, A, False, AUGUST, AUGUST)),
     ("From June to August, how much went from Person1 to Person2?", Query(A, B, False, "2026-06", AUGUST)),
     ("How much did Person1 send Person2 in December 2025?", Query(A, B, False, "2025-12", "2025-12")),
-    ("How much did Person1 spend on restaurants?", None),
-    ("What is the budget of Person1 for food?", None),
+    ("how much spent in groceries on average each month", Spending("Groceries", None, None, None, None)),
+    ("How much did Person1 spend on restaurants?", Spending("Dining Out > Restaurant", None, A, None, None)),
+    ("what did we spend in november", Spending(None, None, None, NOVEMBER, NOVEMBER)),
+    ("How much at Lidl this year?", Spending(None, "lidl", None, "2026-01", "2026-12")),
+    ("How much did we pay Unknown1 in August?", Spending(None, "selvi", None, AUGUST, AUGUST)),
+    ("average electricity cost per month", Spending("Housing > Electricity", None, None, None, None)),
+    ("taxi costs since September", Spending("Mobility > Taxi", None, None, "2026-09", "2026-12")),
+    ("What is my salary?", None),
+    ("What is the budget for food?", None),
+    ("Should I buy shares?", None),
 ]
 
 
@@ -39,12 +51,14 @@ def check(generate: Generate) -> list[str]:
     wrong = []
     for text, expected in CASES:
         names = {"Person1": A} | ({"Person2": B} if "Person2" in text else {})
+        names = {k: v for k, v in names.items() if k in text} | {"Unknown1": "?selvi"}
         try:
-            got: Query | None = to_query(generate(prompt_for(text, TODAY)), names)
+            raw = generate(prompt_for(text, CATEGORY_NAMES, TODAY))
+            got: Query | Spending | None = to_query(raw, names, CATEGORY_NAMES, text)
         except NotUnderstood:
             got = None
-        if got and got.first == "2026-01" and got.last in (None, "2026-12"):
-            got = replace(got, last="2026-12")  # "this year": until today or until December
+        if got and got.first and got.last is None:
+            got = replace(got, last="2026-12")  # "this year", "since": open or until today
         if got != expected:
             wrong.append(f"{text}\n    expected {expected}\n    got      {got}")
     return wrong

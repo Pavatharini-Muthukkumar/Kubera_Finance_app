@@ -94,7 +94,7 @@ kubera page                # opens in your browser
 |---|---|
 | **Month and budgets** | spending per category, and a warning when 80% of your limit is used |
 | **Regular payments** | subscriptions, insurance and rent: cost per month, price changes, ones that stopped |
-| **Ask** | "How much did Anna send to Ben in August?" Gemini writes the query from a question with the names replaced, and never sees a payment; Kubera checks it and counts |
+| **Ask** | "How much did Anna send to Ben in August?" or "How much do we spend on groceries on average each month?" Gemini writes the query from a question with the names replaced, and never sees a payment; Kubera checks it and counts |
 | **Correct a payment** | your choice always wins, also over Gemini |
 
 ![Monthly totals on the local page](docs/page.png)
