@@ -6,21 +6,18 @@ not in the fixed table ("Household > Maid"); the table limits only the rules and
 
 from __future__ import annotations
 
-import datetime as dt
 import json
-import logging
 import re
-import shutil
 from collections.abc import Callable, Iterator
 
 import pandas as pd
 
 from kubera import rules
+from kubera.backup import copy_of_the_day
 from kubera.config import Config
 from kubera.privacy import is_company_transfer, is_private_row, organisation_name
 from kubera.schema import CATEGORIES, IMPS, UPI
 
-log = logging.getLogger(__name__)
 Pair = tuple[str, str]
 # what apps and the bank print when the payer typed nothing
 _NO_NOTE = re.compile(
@@ -75,26 +72,7 @@ class Answers:
         self.backup()
 
     def backup(self) -> bool:
-        """Copy the answers to the backup folder, one file per day. True when today's copy is up to date.
-
-        A missing drive must never stop the owner from saving, so a failure is only reported.
-        """
-        if self.backup_dir is None or not self.path.exists():
-            return True
-        copy = self.backup_dir / f"my_answers_{dt.date.today().isoformat()}.json"
-        try:
-            content = self.path.read_bytes()
-            newest = max(self.backup_dir.glob("my_answers_*.json"), default=None)
-            if newest is not None and newest.read_bytes() == content:
-                return True  # nothing changed since the last copy
-            self.backup_dir.mkdir(parents=True, exist_ok=True)
-            tmp = copy.with_suffix(".tmp")
-            shutil.copyfile(self.path, tmp)
-            tmp.replace(copy)
-        except OSError as e:
-            log.warning("answers not copied to %s: %s", self.backup_dir, e)
-            return False
-        return True
+        return copy_of_the_day(self.path, self.backup_dir)
 
     def match(self, row: pd.Series) -> tuple[Pair, str] | None:
         """(category, who decided). The single payment first, then its note, then the name."""

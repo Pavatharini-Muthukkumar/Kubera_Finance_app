@@ -21,6 +21,7 @@ from kubera.ask import (
     to_query,
 )
 from kubera.book import SYMBOLS, load_book
+from kubera.budgets import Budgets, Status, usual
 from kubera.categorize import GeminiUnavailable, gemini_generator
 from kubera.config import Config, load_config
 from kubera.months import find_gaps, load_statements
@@ -175,8 +176,59 @@ def transfers_part(book: pd.DataFrame, config: Config, month: str) -> None:
         st.dataframe(rows.drop(columns=["Month", "Currency"]), hide_index=True)
 
 
-def month_tab(book: pd.DataFrame, config: Config, answers: Answers) -> None:
+def budget_line(status: Status) -> str:
+    spent, limit = money(status.spent, status.currency), money(status.limit, status.currency)
+    left = money(abs(status.left), status.currency)
+    end = f"over by {left}" if status.level == "over" else f"{left} left"
+    return f"{status.category}: {status.share:.0%} used ({spent} of {limit}), {end}"
+
+
+def show_budgets(found: list[Status]) -> None:
+    for status in found:
+        {"over": st.error, "warning": st.warning, "fine": st.success}[status.level](budget_line(status))
+
+
+def budgets_tab(book: pd.DataFrame, answers: Answers, budgets: Budgets) -> None:
+    """Monthly limits: set one, see how much of it is used, remove it."""
+    month = str(st.selectbox("Month", sorted(book["Month"].unique(), reverse=True), key="budget month"))
+    found = budgets.status(book, month)
+    show_budgets(found)
+    if not found:
+        st.caption("No limit yet. Set one below, and Kubera warns from 80%.")
+    elif month_has_open(book, month):
+        st.caption("Some payments of this month have no category yet, so more may be used than shown.")
+    st.subheader("Set a limit per month")
+    pairs = answers.categories()
+    names = sorted({main for main, _ in pairs} | {f"{main} > {sub}" for main, sub in pairs})
+    left, right = st.columns([3, 1])
+    category = left.selectbox("Category", names, index=None, key="budget category")
+    currency = str(right.selectbox("Currency", sorted(book["Currency"].unique()), key="budget currency"))
+    if category:
+        before = usual(book, currency, category, month)
+        if before is not None:
+            st.caption(f"Average of the last months before {month}: {money(before, currency)}")
+        limit = st.number_input("Limit", min_value=0.0, step=10.0, key="budget limit")
+        if st.button("Save limit", type="primary", key="budget save"):
+            if limit <= 0:
+                st.error("Enter a limit of more than 0.")
+            else:
+                budgets.set(currency, category, float(limit))
+                st.rerun()
+    for status in found:
+        text, button = st.columns([5, 1], vertical_alignment="center")
+        text.text(f"{status.category}: {money(status.limit, status.currency)} per month")
+        if button.button("Remove", key=f"budget remove|{status.currency}|{status.category}"):
+            budgets.remove(status.currency, status.category)
+            st.rerun()
+
+
+def month_has_open(book: pd.DataFrame, month: str) -> bool:
+    return bool(book.loc[book["Month"] == month, "needs_manual_input"].any())
+
+
+def month_tab(book: pd.DataFrame, config: Config, answers: Answers, budgets: Budgets) -> None:
     month = st.selectbox("Month", sorted(book["Month"].unique(), reverse=True), key="month")
+    show_budgets([s for s in budgets.status(book, str(month)) if s.level != "fine"])
     for currency in sorted(book.loc[book["Month"] == month, "Currency"].unique()):
         rows = book[book["Currency"] == currency]
         totals, still_open = month_totals(rows, str(month))
@@ -307,8 +359,8 @@ def main(out: Path) -> None:
     st.set_page_config(page_title="Kubera", layout="centered")
     st.title("Kubera")
     config = load_config()
-    answers = Answers(config)
-    if not answers.backup():
+    answers, budgets = Answers(config), Budgets(config)
+    if not (answers.backup() and budgets.backup()):
         st.warning(f"Your answers are saved, but not copied to {config.backup_dir}. Is the drive connected?")
     book = load_book(out, config)
     if book.empty:
@@ -318,15 +370,25 @@ def main(out: Path) -> None:
     st.caption(f"{len(book)} bookings, {open_count} without a category. Your bookings stay on this computer.")
     for gap in find_gaps(load_statements(out)):
         st.warning(gap)
-    sort, month, regular, chat, correct, mine = st.tabs(
-        ["Choose categories", "Month", "Regular payments", "Ask", "Correct a payment", "My answers"]
+    sort, month, regular, limits, chat, correct, mine = st.tabs(
+        [
+            "Choose categories",
+            "Month",
+            "Regular payments",
+            "Budgets",
+            "Ask",
+            "Correct a payment",
+            "My answers",
+        ]
     )
     with sort:
         sort_tab(book, answers)
     with month:
-        month_tab(book, config, answers)
+        month_tab(book, config, answers, budgets)
     with regular:
         regular_tab(book)
+    with limits:
+        budgets_tab(book, answers, budgets)
     with chat:
         ask_tab(book, config)
     with correct:
