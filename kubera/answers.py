@@ -88,6 +88,11 @@ class Answers:
             return known_word, "note"
         return None
 
+    def correction(self, row: pd.Series) -> Pair | None:
+        """What the owner chose for this payment or this name. It outranks even the own-account rule."""
+        hit = self.data["payments"].get(row["tx_id"]) or self.data["names"].get(name_key(row))
+        return (hit[0], hit[1]) if hit else None
+
     def categories(self) -> list[Pair]:
         """The fixed table plus every category the owner created."""
         table = [(m, s) for m, subs in CATEGORIES.items() for s in subs]

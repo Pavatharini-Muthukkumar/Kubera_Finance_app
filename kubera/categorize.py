@@ -230,6 +230,13 @@ def categorize(
         return df.index[df["Main Category"].fillna("") == ""]
 
     owner = Answers(config)
+    # the owner has the last word: a correction replaces whatever decided before, also Gemini in an
+    # earlier run, or the own-account rule for a stranger with the owner's surname
+    for idx in df.index.difference(open_rows()):
+        if corrected := owner.correction(df.loc[idx]):
+            df.loc[idx, ["Main Category", "Subcategory", "Categorised By"]] = [*corrected, "you"]
+            df.loc[idx, "Internal Transfer"] = corrected == ("Banking", "Self Transfer")
+
     for idx in open_rows():  # what the owner wrote on the payment outranks every rule
         taught = owner.match(df.loc[idx])
         if taught:

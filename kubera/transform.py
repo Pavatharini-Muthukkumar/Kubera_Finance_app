@@ -91,6 +91,21 @@ def add_fingerprints(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def drop_export_copies(df: pd.DataFrame) -> pd.DataFrame:
+    """A card booking that is in the bank's PDF and in its Excel export counts once: the PDF one stays.
+
+    Matched one to one by account, day and amount, because the two files word the shop differently.
+    Bookings only the Excel has (not settled yet) are kept, also inside the PDF's period.
+    """
+    excel = df["Source File"].astype(str).str.lower().str.endswith((".xlsx", ".xls"))
+    if not excel.any() or excel.all():
+        return df
+    key = [df["Reference Account"], df["Booking Date"], df["Amount (€)"].astype(float).round(2)]
+    in_pdf = (~excel).groupby(key).transform("sum")
+    nth_excel = excel.groupby(key).cumsum()
+    return df[~(excel & (nth_excel <= in_pdf))]
+
+
 def harmonize(frames: list[pd.DataFrame], config: Config) -> pd.DataFrame:
     """Extracted frames -> one de-duplicated table with every schema column."""
     frames = [f for f in frames if f is not None and len(f)]
@@ -104,7 +119,7 @@ def harmonize(frames: list[pd.DataFrame], config: Config) -> pd.DataFrame:
 
     df = add_fingerprints(df)
     before = len(df)
-    df = df.drop_duplicates("tx_id", keep="first")
+    df = drop_export_copies(df.drop_duplicates("tx_id", keep="first")).copy()
     df.attrs["duplicates_dropped"] = before - len(df)
 
     dates = pd.to_datetime(df["Booking Date"], errors="coerce")
@@ -138,10 +153,13 @@ def apply_self_transfers(df: pd.DataFrame, config: Config) -> pd.DataFrame:
     own = config.owner_ibans | set(df["Reference Account"].unique()) - {""}
     owner = config.owner_regex()
     is_self = df["IBAN"].isin(own)
+    # ICICI prints transfers between the holder's own accounts as "INF/INFT/<reference>/Self"
+    is_self |= (df["Currency"] == "INR") & df["Payee"].str.contains(r"^\w{3}/INFT/.*/\s*Self\s*$", case=False)
     if owner is not None:
         # a bill can carry the owner's name as its reference: paid to an organisation or collected by
         # direct debit, it is real spending
         bill = df["Payee"].map(is_organisation) | (df["Transaction Type"] == "SEPA Direct Debit")
+        bill |= df["Payee"].str.startswith("SID-TD")  # Axis: into a fixed deposit, that is saving
         is_self |= df["Payee"].str.contains(owner, na=False) & ~bill
     df.loc[is_self, ["Main Category", "Subcategory", "Categorised By"]] = [
         "Banking",

@@ -8,6 +8,16 @@
 names = ["Jane Doe"]
 ibans = ["DE89370400440532013000", "DE02120300000000202051"]
 
+# One block per person, to see who sent how much to whom.
+[[person]]
+name = "Jane Doe"
+also = ["JANE D"]            # shortened spellings a bank prints
+accounts = ["HDFC", "N26"]   # a bank, an account id such as "ICICI-1234", or an IBAN
+
+# A relative with your surname: also a self transfer, but shown as a receiver of their own.
+[[person]]
+name = "Doe"
+
 [accounts]
 # Optional display names for the dashboard (default: "<BANK> …<last 4 digits>").
 "DE89370400440532013000" = "Main account"

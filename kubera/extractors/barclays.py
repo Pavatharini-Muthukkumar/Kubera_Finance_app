@@ -43,6 +43,8 @@ def parse_sheet(raw: pd.DataFrame, source: str, config: Config) -> ExtractResult
     table = table.dropna(how="all")
 
     iban = meta.get("IBAN", "").replace(" ", "").upper()
+    if (number := meta.get("Kontonummer", "").replace(" ", "")).isdigit():
+        iban = f"easybank-{number[-4:]}"  # the id the PDF of the same card gets: one card, one account
     dates = pd.to_datetime(table["Buchungsdatum"].astype(str).str.strip(), errors="coerce", dayfirst=True)
     descriptions = table["Beschreibung"].fillna("").astype(str).str.strip()
     rows = [
