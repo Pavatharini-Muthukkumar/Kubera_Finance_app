@@ -12,7 +12,7 @@ from test_answers import table, upi
 from kubera import cli
 from kubera.answers import Answers
 from kubera.book import load_book
-from kubera.config import Config
+from kubera.config import Config, load_config
 
 SCRIPT = "from pathlib import Path\nfrom kubera.page import main\nmain(Path('out'))\n"
 
@@ -126,3 +126,42 @@ def test_month_shows_who_sent_what_to_whom(folder: Path) -> None:
     )
     tables = [d.value for d in page().dataframe if "From" in d.value]
     assert tables[0]["To"].tolist() == ["Driver A"] and tables[0]["Amount"].tolist() == ["180.00 ₹"]
+
+
+def correct(at: AppTest, payee: str, category: str, scope: str) -> AppTest:
+    at.text_input(key="correct name").set_value(payee).run()
+    menu = at.selectbox(key="correct payment")
+    menu.select_index(0).run()
+    at.selectbox(key="correct category").set_value(category)
+    at.radio(key="correct scope").set_value(scope)
+    next(b for b in at.button if b.form_id == "correct").click()
+    at.run()
+    assert not at.exception, at.exception
+    return at
+
+
+@pytest.mark.parametrize(("scope", "changed"), [("Only this payment", 1), ("Always for this name", 2)])
+def test_stranger_with_the_owners_surname_can_be_corrected(folder: Path, scope: str, changed: int) -> None:
+    Path("kubera.toml").write_text('[[person]]\nname = "Muster"\naccounts = ["HDFC"]\n', encoding="utf-8")
+    config = load_config()
+    bookings = [upi(5, -10, "A MUSTER", ""), upi(6, -20, "A MUSTER", "")]
+    cli._in_rupees(table(config, *bookings)).to_csv("out/transactions_inr.csv", index=False)
+
+    def own() -> int:
+        return int(load_book(folder / "out", config)["Internal Transfer"].sum())
+
+    assert own() == 2
+    at = correct(page(), "muster", "Dining Out > Restaurant", scope)
+    assert own() == 2 - changed
+    book = load_book(folder / "out", config)
+    fixed = book[book["Subcategory"] == "Restaurant"]
+    assert len(fixed) == changed and set(fixed["Categorised By"]) == {"you"}
+    assert not fixed["Excluded from Disposable Income"].any()  # it is spending again
+    assert any("Dining Out > Restaurant" in t.value for t in at.text)  # listed under "My answers"
+
+
+def test_category_a_rule_decided_can_be_corrected(folder: Path) -> None:
+    correct(page(), "driver a", "Mobility > Public Transport", "Only this payment")
+    book = load_book(folder / "out", load_config()).set_index("Payee")
+    assert book.at["DRIVER A", "Subcategory"] == "Public Transport"
+    assert book.at["DRIVER B", "Subcategory"] == "Taxi"

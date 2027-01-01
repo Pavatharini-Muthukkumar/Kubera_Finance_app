@@ -159,7 +159,8 @@ kubera run --input examples --out out --no-llm
 | Exact readers for five more banks, in `kubera run` and in the checker | working |
 | Notes, own categories and the local page | working |
 | Balance check for DKB, N26 and Deutsche Bank PDFs | working |
-| Barclays Excel: no old balance to check against, and the PDF of the same card counts twice | next |
+| A card's PDF and Excel export together: every booking counts once | working |
+| Money between the owners' accounts: who sent how much to whom | working |
 | Daily run in the cloud ([AWS Lambda, design](docs/adr/0002-aws-lambda-and-parameter-store.md)) and a phone app | planned |
 
 ## Privacy
@@ -181,7 +182,7 @@ contain a reference number. `kubera run --no-llm` keeps everything local.
 ### Your own statements
 
 1. `cp .env.example .env` and add your `GEMINI_API_KEY` (and Supabase keys to upload).
-2. `cp kubera.example.toml kubera.toml` and add your names and IBANs. This file is
+2. `cp kubera.example.toml kubera.toml` and add your names, IBANs and who holds which account. This file is
    git-ignored: **nothing personal lives in the code.**
 3. Put statements in `transactions/` (git-ignored) and run:
 
@@ -240,6 +241,7 @@ kubera/
   rules.py         merchant rules (the deterministic half of the hybrid)
   categorize.py    hybrid categorisation, Gemini batching, validation, cache, rule audit
   privacy.py       which bookings may name a person and stay on this computer
+  transfers.py     money between the owners' accounts, each transfer once
   answers.py       your notes, answers and own categories
   book.py          all banks together, for the totals
   page.py          the local browser page

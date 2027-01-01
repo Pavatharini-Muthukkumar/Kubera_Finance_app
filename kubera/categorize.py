@@ -230,6 +230,12 @@ def categorize(
         return df.index[df["Main Category"].fillna("") == ""]
 
     owner = Answers(config)
+    # a stranger can share the owner's surname: the own-account rule gives way to the owner's correction
+    for idx in df.index[df["Categorised By"] == "own-account rule"]:
+        if corrected := owner.correction(df.loc[idx]):
+            df.loc[idx, ["Main Category", "Subcategory", "Categorised By"]] = [*corrected, "you"]
+            df.loc[idx, "Internal Transfer"] = corrected == ("Banking", "Self Transfer")
+
     for idx in open_rows():  # what the owner wrote on the payment outranks every rule
         taught = owner.match(df.loc[idx])
         if taught:
