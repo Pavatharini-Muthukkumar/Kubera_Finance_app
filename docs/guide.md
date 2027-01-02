@@ -53,6 +53,7 @@ All of it is git-ignored.
 | `.env` | keys for Gemini and Supabase |
 | `.kubera/my_answers.json` | your answers, notes and corrections |
 | `.kubera/budgets.json` | your limits per month |
+| `.kubera/splits.json` | bills you shared with friends, and notes that wait for a statement |
 | `.kubera/trips.json` | what you added to a trip or took out of it |
 | `.kubera/category_cache.json` | what Gemini answered, so no text is asked twice |
 | `out/` | results of each run; one folder per bank is fine, the page adds them up |
@@ -68,6 +69,7 @@ kubera page                                      # opens http://127.0.0.1:8501
 |---|---|
 | Choose categories | "Let Gemini sort them" for shops and companies, then asks you about the rest; press Save once per question |
 | Month | spending per category, limits at 80% or more, money moved between your accounts |
+| Shared bills | split a payment with friends, see who still owes you, confirm what came back, and note a shared bill before its statement is there |
 | Regular payments | subscriptions, insurance, rent: cost per month, price changes. Shops you visit often are left out. Ended payments, and ones whose statements are too old to tell, stand in their own lists and do not count |
 | Budgets | a limit per month for a category |
 | Ask | any question about your payments, transfers, income, budgets and balances (needs a Gemini key) |
@@ -95,6 +97,11 @@ follow-ups such as "and in October?" work too. It asks at most twice.
 on these days, leaves out costs at home such as rent, and suggests what may also belong to the trip: travel
 bookings up to 180 days before, and card payments in that country up to 5 days after. You tick the right ones, and
 they are remembered in `.kubera/trips.json`.
+
+**Shared bills:** tell the chat "I paid lunch for Anna and Ben today" and confirm with one click. When a statement
+with payments of that day (or up to 5 days later) is there, the page asks which one it was. A friend's money is
+suggested by name or exact amount, and counts only after you confirm it. Then it lowers the cost of the bill, in the
+month of the bill. Cash is in no statement, so it changes no total.
 
 **Countries:** only easybank card statements print one, at the end of the shop's name. It is the country where the
 shop is registered, so an online shop can show another country than the one you were in.

@@ -1,0 +1,311 @@
+"""Bills the owner paid for friends: who shared one, whose money came back, who still owes.
+
+Kubera only suggests which payment belongs to a bill; the owner confirms it. Money that came back gets the
+category and the month of its bill, so the bill costs what the household really paid. Everything is kept
+in the private state folder on this computer.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+from typing import TypedDict
+
+import pandas as pd
+
+from kubera import rules
+from kubera.backup import copy_of_the_day
+from kubera.book import is_spending
+from kubera.config import Config
+
+CASH, TREAT = "got it another way", "not expected back"
+OPEN, BACK = "open", "paid back"
+DECIDED_BY = "split"
+BACK_WITHIN = 365  # days after the bill in which money can belong to it
+BOOKED_AFTER = 5  # days: a card payment is booked later than the meal
+COLUMNS = ["Date", "Month", "Bill", "Friend", "Share", "Paid back", "Open", "Currency", "Status", "tx_id"]
+_TAKEN_OVER = ["Main Category", "Subcategory", "Month", "Quarter", "Year", "Excluded from Disposable Income"]
+# money that is never a friend paying back
+_NOT_FRIENDS = {"Salary", "Child Benefit", "Social Benefits"}
+
+
+class Bill(TypedDict):
+    day: str
+    month: str
+    name: str
+    amount: float
+    currency: str
+    shares: dict[str, float]
+    closed: dict[str, str]
+
+
+class Back(TypedDict):
+    money: str
+    bill: str
+    friend: str
+    amount: float
+
+
+class Plan(TypedDict):
+    id: int
+    day: str
+    what: str
+    friends: list[str]
+    amount: float | None
+    currency: str | None
+    not_these: list[str]
+
+
+class Splits:
+    def __init__(self, config: Config) -> None:
+        self.path = config.state_dir / "splits.json"
+        self.backup_dir = config.backup_dir
+        self.bills: dict[str, Bill] = {}
+        self.back: list[Back] = []
+        self.plans: list[Plan] = []
+        if self.path.exists():  # a damaged file stops the page: silently losing debts would be worse
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            self.bills, self.back, self.plans = data["bills"], data["back"], data["plans"]
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        data = {"bills": self.bills, "back": self.back, "plans": self.plans}
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.path)
+        self.backup()
+
+    def backup(self) -> bool:
+        return copy_of_the_day(self.path, self.backup_dir)
+
+    def friends(self) -> list[str]:
+        """Every friend of a bill or a note, as first written."""
+        names = [f for b in self.bills.values() for f in b["shares"]] + [
+            f for p in self.plans for f in p["friends"]
+        ]
+        return list({n.lower(): n for n in reversed(names)}.values())[::-1]
+
+    def split(self, row: pd.Series, shares: dict[str, float]) -> None:
+        """Save or change who shared a payment. What already came back from a friend stays."""
+        tx_id, paid = str(row["tx_id"]), round(-float(row["Amount (€)"]), 2)
+        known = {f.lower(): f for f in self.friends()}
+        shares = {known.get(f.lower(), f): round(v, 2) for f, v in shares.items()}
+        if not shares or min(shares.values()) <= 0:
+            raise ValueError("Every friend needs a share of more than 0.")
+        if round(sum(shares.values()), 2) > paid:
+            raise ValueError("The shares are more than the payment.")
+        for friend in {b["friend"] for b in self.back if b["bill"] == tx_id}:
+            if shares.get(friend, 0.0) < self.got(tx_id, friend):
+                raise ValueError(f"{friend} already paid back more than this share. Undo that first.")
+        closed = self.bills[tx_id]["closed"] if tx_id in self.bills else {}
+        self.bills[tx_id] = {
+            "day": str(row["Booking Date"]),
+            "month": str(row["Booking Date"])[:7],
+            "name": str(row["Payee"]),
+            "amount": paid,
+            "currency": str(row["Currency"]),
+            "shares": shares,
+            "closed": {f: how for f, how in closed.items() if f in shares},
+        }
+        self._save()
+
+    def remove(self, tx_id: str) -> None:
+        self.bills.pop(tx_id, None)
+        self.back = [b for b in self.back if b["bill"] != tx_id]
+        self._save()
+
+    def close(self, tx_id: str, friend: str, how: str | None) -> None:
+        """Cash, or a treat: nothing more is expected. ``None`` opens the share again."""
+        closed = self.bills[tx_id]["closed"]
+        closed.pop(friend, None)
+        if how:
+            closed[friend] = how
+        self._save()
+
+    def got(self, tx_id: str, friend: str) -> float:
+        return round(sum(b["amount"] for b in self.back if (b["bill"], b["friend"]) == (tx_id, friend)), 2)
+
+    def owed(self, tx_id: str, friend: str) -> float:
+        return round(self.bills[tx_id]["shares"][friend] - self.got(tx_id, friend), 2)
+
+    def left(self, money: pd.Series) -> float:
+        """What of a received payment does not belong to a bill yet. One payment can settle several."""
+        used = sum(b["amount"] for b in self.back if b["money"] == money["tx_id"])
+        return round(float(money["Amount (€)"]) - used, 2)
+
+    def match(self, money: pd.Series, tx_id: str, friend: str) -> float:
+        """The owner confirmed it: as much as is open, or as much as the payment still has."""
+        amount = min(self.owed(tx_id, friend), self.left(money))
+        if amount <= 0 or money["Currency"] != self.bills[tx_id]["currency"]:
+            raise ValueError("Nothing of this payment can belong to this share.")
+        self.back.append({"money": str(money["tx_id"]), "bill": tx_id, "friend": friend, "amount": amount})
+        self._save()
+        return amount
+
+    def undo(self, money: str, tx_id: str, friend: str) -> None:
+        self.back = [b for b in self.back if (b["money"], b["bill"], b["friend"]) != (money, tx_id, friend)]
+        self._save()
+
+    def note(
+        self, day: str, what: str, friends: list[str], amount: float | None, currency: str | None
+    ) -> None:
+        """A shared bill noted on the day itself, before any statement shows it."""
+        new = max((p["id"] for p in self.plans), default=0) + 1
+        self.plans.append(
+            {
+                "id": new,
+                "day": day,
+                "what": " ".join(what.split()),
+                "friends": friends,
+                "amount": amount or None,
+                "currency": currency,
+                "not_these": [],
+            }
+        )
+        self._save()
+
+    def forget(self, plan_id: int) -> None:
+        self.plans = [p for p in self.plans if p["id"] != plan_id]
+        self._save()
+
+    def none_of(self, plan_id: int, tx_ids: list[str]) -> None:
+        """Wait for another statement: these payments are not asked about again."""
+        for plan in self.plans:
+            if plan["id"] == plan_id:
+                plan["not_these"] += [i for i in tx_ids if i not in plan["not_these"]]
+        self._save()
+
+
+def names_in(text: str) -> list[str]:
+    """ "Anna, Ben and Max" as a list, each friend once."""
+    names = [" ".join(n.split()) for n in re.split(r",|;|&|\band\b|\bund\b", text)]
+    return list({n.lower(): n for n in names if n}.values())
+
+
+def equal_shares(amount: float, friends: list[str]) -> dict[str, float]:
+    """The owner ate too; cents that do not divide are the owner's."""
+    share = int(round(amount * 100) / (len(friends) + 1)) / 100
+    return dict.fromkeys(friends, share)
+
+
+def who_owes(splits: Splits) -> pd.DataFrame:
+    """One row per friend and bill, the oldest first."""
+    rows = []
+    for tx_id, bill in splits.bills.items():
+        for friend, share in bill["shares"].items():
+            owed, how = splits.owed(tx_id, friend), bill["closed"].get(friend)
+            status = BACK if owed <= 0 else how or OPEN
+            still = owed if status == OPEN else 0.0
+            got = splits.got(tx_id, friend)
+            rows.append(
+                [
+                    bill["day"],
+                    bill["month"],
+                    bill["name"],
+                    friend,
+                    share,
+                    got,
+                    still,
+                    bill["currency"],
+                    status,
+                    tx_id,
+                ]
+            )
+    table = pd.DataFrame(rows, columns=COLUMNS)
+    return table.astype({"Share": float, "Paid back": float, "Open": float}).sort_values(
+        ["Date", "tx_id"], kind="stable", ignore_index=True
+    )
+
+
+def _named(friend: str, text: str) -> bool:
+    """A bank prints "Mr ANNA E": every word of the friend's name must start a word there."""
+    printed = re.findall(r"\w+", text.lower())
+    words = re.findall(r"\w+", friend.lower())
+    return bool(words) and all(any(p.startswith(w) for p in printed) for w in words)
+
+
+def maybe_back(splits: Splits, book: pd.DataFrame, tx_id: str, friend: str) -> pd.DataFrame:
+    """Received payments that can be this friend's share, the likeliest first. Only ones with a reason:
+    the friend's name, or exactly the open amount."""
+    bill, owed = splits.bills[tx_id], splits.owed(tx_id, friend)
+    last = (dt.date.fromisoformat(bill["day"]) + dt.timedelta(days=BACK_WITHIN)).isoformat()
+    rows = book[
+        (book["Amount (€)"].astype(float) > 0)
+        & (book["Currency"] == bill["currency"])
+        & book["Booking Date"].between(bill["day"], last)
+        & ~book["Excluded from Disposable Income"].astype(bool)
+        & ~book["Subcategory"].isin(_NOT_FRIENDS)
+    ]
+    rows = rows[[splits.left(r) > 0 for _, r in rows.iterrows()]]
+    named = [_named(friend, f"{p} {n}") for p, n in zip(rows["Payee"], rows["Purpose"], strict=True)]
+    exact = [splits.left(r) == owed for _, r in rows.iterrows()]
+    found = rows.assign(_named=named, _exact=exact)
+    found = found[found["_named"] | found["_exact"]]
+    found = found.sort_values(["_named", "_exact", "Booking Date"], ascending=[False, False, True])
+    return found.drop(columns=["_named", "_exact"])
+
+
+def maybe_bill(splits: Splits, book: pd.DataFrame, plan: Plan) -> pd.DataFrame:
+    """Payments of the noted day that can be the shared bill, the likeliest first. Empty: still waiting."""
+    last = (dt.date.fromisoformat(plan["day"]) + dt.timedelta(days=BOOKED_AFTER)).isoformat()
+    rows = book[
+        is_spending(book)
+        & (book["Amount (€)"].astype(float) < 0)
+        & book["Booking Date"].between(plan["day"], last)
+        & ~book["tx_id"].isin([*splits.bills, *plan["not_these"]])
+    ]
+    if plan["currency"]:
+        rows = rows[rows["Currency"] == plan["currency"]]
+    paid = -rows["Amount (€)"].astype(float)
+    meant = rules.from_note(plan["what"]) or rules.from_note(plan["what"], german=True)
+    words = [re.escape(w) for w in re.findall(r"\w{4,}", plan["what"])]
+    text = rows["Payee"] + " " + rows["Purpose"]
+    said = text.str.contains("|".join(words), case=False) if words else pd.Series(False, index=rows.index)
+    order = pd.DataFrame(
+        {
+            "amount": (paid - plan["amount"]).abs() if plan["amount"] else 0.0,
+            "fits": -(
+                said.astype(int) * 2 + (rows["Main Category"] == (meant[0] if meant else "-")).astype(int)
+            ),
+            "day": rows["Booking Date"],
+            "paid": -paid,
+        },
+        index=rows.index,
+    )
+    return rows.loc[order.sort_values(["amount", "fits", "day", "paid"]).index]
+
+
+def with_splits(book: pd.DataFrame, splits: Splits) -> pd.DataFrame:
+    """Money that was matched to a bill takes its category and month; the day stays the real one.
+
+    A payment for several bills, or with a rest, becomes several rows with the same sum. Nothing changes
+    while the bill is not in the book or has no category: then there is nothing to take over.
+    """
+    book = book.assign(**{"Belongs To": ""})
+    if not splits.back or book.empty:
+        return book
+    bills = book[book["tx_id"].isin(splits.bills) & (book["Main Category"] != "")].set_index("tx_id")
+    used = [b for b in splits.back if b["bill"] in bills.index]
+    parts = []
+    for money_id in dict.fromkeys(b["money"] for b in used):
+        for _, row in book[book["tx_id"] == money_id].iterrows():
+            rest = float(row["Amount (€)"])
+            for n, b in enumerate([b for b in used if b["money"] == money_id], 1):
+                bill, part = bills.loc[b["bill"]], row.copy()
+                for column in _TAKEN_OVER:
+                    part[column] = bill[column]
+                part["tx_id"] = f"{money_id}|{n}"
+                part["Amount (€)"], part["Belongs To"] = b["amount"], b["bill"]
+                part["Categorised By"], part["needs_manual_input"] = DECIDED_BY, False
+                rest = round(rest - b["amount"], 2)
+                parts.append(part)
+            if rest > 0:
+                row = row.copy()
+                row["Amount (€)"] = rest  # keeps its id, so an answer about it still counts
+                parts.append(row)
+    if not parts:
+        return book
+    kept = book[~book["tx_id"].isin({b["money"] for b in used})]
+    changed = pd.DataFrame(parts, columns=book.columns).astype(book.dtypes.to_dict())
+    return pd.concat([kept, changed]).sort_values(["Booking Date", "tx_id"], ignore_index=True)

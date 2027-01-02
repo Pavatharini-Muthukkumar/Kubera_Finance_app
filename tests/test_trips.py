@@ -13,7 +13,7 @@ from streamlit.testing.v1 import AppTest
 from test_ask import SCRIPT, TOML
 from test_transfers import frame
 
-from kubera.ask import ASKED, AskBack, NotUnderstood, OtherTopic, Query, understand
+from kubera.ask import ASKED, AskBack, NotUnderstood, OtherTopic, Query, to_query, understand
 from kubera.config import Config, Person
 from kubera.page import plain
 from kubera.transform import harmonize, mark_excluded
@@ -245,7 +245,8 @@ def said(at: AppTest) -> str:
 def test_page_asks_for_the_days_suggests_bookings_and_remembers_them(chat: Callable[..., AppTest]) -> None:
     at = ask(chat(trip()), "How much did we spend in Italy?")
     assert "When were you in Italy?" in said(at) and "cost" not in said(at)
-    at.date_input[0].set_value((dt.date(2026, 3, 10), dt.date(2026, 3, 17))).run()
+    days = next(d for d in at.date_input if str(d.key).startswith("days|"))
+    days.set_value((dt.date(2026, 3, 10), dt.date(2026, 3, 17))).run()
     assert "cost 440.00 €" in said(at)  # 200 + 190 - 10 + 60, without the rent
     for box in [c for c in at.checkbox if "Ryanair" in c.label or "Hotel" in c.label]:
         box.check()
@@ -273,3 +274,18 @@ def test_a_question_back_and_the_answer_go_together(chat: Callable[..., AppTest]
 
 def test_bank_text_in_a_tick_box_is_not_markup() -> None:
     assert plain("C *x* [a](b)") == r"C \*x\* \[a\]\(b\)"
+
+
+def test_a_month_is_not_the_days_of_a_trip() -> None:
+    july = {
+        "about": "trip",
+        "place": "Italy",
+        "country": "IT",
+        "first_day": "2026-07-01",
+        "last_day": "2026-07-31",
+    }
+    assert to_query(json.dumps(july), {}, (), "I was in Italy in July, what did it cost") == Trip(
+        "Italy", "IT"
+    )
+    exact = to_query(json.dumps(july), {}, (), "Italy from 1 to 31 July")
+    assert exact == Trip("Italy", "IT", None, "2026-07-01", "2026-07-31")
