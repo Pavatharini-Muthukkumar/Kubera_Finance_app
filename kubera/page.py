@@ -30,7 +30,7 @@ from kubera.categorize import GeminiUnavailable, categorize, gemini_generator, w
 from kubera.config import Config, load_config
 from kubera.months import find_gaps, load_statements
 from kubera.query import find_answer, with_symbols
-from kubera.regular import regular_payments
+from kubera.regular import ENDED, RUNNING, UNKNOWN, regular_payments
 from kubera.transfers import month_transfers, own_transfers
 from kubera.trips import Trip, Trips, cost, find_parts, known_stays
 
@@ -308,6 +308,18 @@ def month_tab(book: pd.DataFrame, moved: pd.DataFrame, answers: Answers, budgets
     transfers_part(moved, str(month))
 
 
+def regular_table(rows: pd.DataFrame, currency: str) -> None:
+    if rows.empty:
+        st.text("None of your newest statements shows one.")
+        return
+    shown = rows.drop(columns=["Currency", "Status"])
+    shown["Last amount"] = [money(v, currency) for v in rows["Last amount"]]
+    shown["Per month"] = [money(v, currency) for v in rows["Per month"]]
+    if (rows["Status"] != RUNNING).all():
+        shown = shown.drop(columns=["Per month", "Next"])
+    st.dataframe(shown, hide_index=True)
+
+
 def regular_tab(found: pd.DataFrame) -> None:
     """Subscriptions, insurance, rent: everything that comes back at a steady interval."""
     if found.empty:
@@ -315,13 +327,19 @@ def regular_tab(found: pd.DataFrame) -> None:
         return
     for currency, rows in found.groupby("Currency"):
         st.metric("Regular payments per month", money(float(rows["Per month"].sum()), str(currency)))
-        shown = rows.drop(columns="Currency")
-        for column in ("Last amount", "Per month"):
-            shown[column] = [money(v, str(currency)) for v in rows[column]]
-        st.dataframe(shown, hide_index=True)
+        regular_table(rows[rows["Status"] == RUNNING], str(currency))
+        for status, heading in (
+            (UNKNOWN, "Not sure: newer statements of the account are missing"),
+            (ENDED, "Ended, or not paid any more"),
+        ):
+            part = rows[rows["Status"] == status]
+            if len(part):
+                with st.expander(f"{heading} ({len(part)}, {SYMBOLS.get(str(currency), str(currency))})"):
+                    regular_table(part, str(currency))
     st.caption(
         "Found when a payment to the same name comes at least 3 times at a steady interval with a similar "
-        "amount. A yearly payment is divided by 12. One that may have ended counts as 0 per month."
+        "amount. Shops you visit often are left out. A yearly payment is divided by 12. Only payments "
+        "that still run are in the sum."
     )
 
 

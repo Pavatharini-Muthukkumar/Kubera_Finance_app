@@ -99,6 +99,7 @@ def database(book: pd.DataFrame, config: Config, out: Path) -> sqlite3.Connectio
                 "currency": regular["Currency"],
                 "last_paid": regular["Last paid"],
                 "next_payment": regular["Next"],
+                "status": regular["Status"],
             }
         ),
         "limits": pd.DataFrame(limits, columns=["category", "currency", "amount_per_month"]),

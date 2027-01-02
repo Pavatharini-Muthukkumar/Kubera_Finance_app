@@ -68,7 +68,7 @@ kubera page                                      # opens http://127.0.0.1:8501
 |---|---|
 | Choose categories | "Let Gemini sort them" for shops and companies, then asks you about the rest; press Save once per question |
 | Month | spending per category, limits at 80% or more, money moved between your accounts |
-| Regular payments | subscriptions, insurance, rent: cost per month, price changes, ones that stopped |
+| Regular payments | subscriptions, insurance, rent: cost per month, price changes. Shops you visit often are left out. Ended payments, and ones whose statements are too old to tell, stand in their own lists and do not count |
 | Budgets | a limit per month for a category |
 | Ask | any question about your payments, transfers, income, budgets and balances (needs a Gemini key) |
 | Correct a payment | another category for any payment, once or always |

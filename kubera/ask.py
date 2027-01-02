@@ -97,7 +97,8 @@ Tables for a query (dates are 'YYYY-MM-DD', months 'YYYY-MM', amounts are positi
 - transfers(date, month, sender, sender_account, receiver, receiver_account, amount, currency)
 - months(month, currency): every month that has statements
 - regular_payments(name, category, subcategory, every, last_amount, amount_per_month, currency, last_paid,
-  next_payment)
+  next_payment, status): status is 'running', 'ended' or 'unknown' (newer statements are missing); only a
+  running one has an amount_per_month above 0
 - limits(category, currency, amount_per_month): the household's own budgets
 - balances(account, balance, currency, date): the newest balance of each account
 
