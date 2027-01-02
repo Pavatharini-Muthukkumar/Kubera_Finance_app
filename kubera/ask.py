@@ -59,11 +59,12 @@ always shows the categories):
  "last_day": "YYYY-MM-DD" or null}}
 Give the days only if the conversation says both of them. Only a month or "last summer": both are null.
 
-If they do not ask but tell you that they paid a bill for other people too, now or on a day they name ("I paid
-lunch for my friends today", "dinner with Unknown1 yesterday, 40 euros"):
+If they do not ask but tell you that they paid something that others pay back, now or on a day they name
+("I paid lunch for my friends today", "dinner with Unknown1 yesterday, 40 euros", "medicine, the insurance
+refunds it"):
 {{"about": "shared_bill",
  "what": one to three words for it in English, like "lunch",
- "friends": the names exactly as written, [] if there are none,
+ "friends": who pays it back, people or an insurance or a company, exactly as written, [] if nobody is named,
  "amount": the whole bill as a number, or null,
  "currency": "EUR" or "INR", or null,
  "day": "YYYY-MM-DD"}}
@@ -219,13 +220,14 @@ class FreeQuery:
 
 @dataclass(frozen=True)
 class Noted:
-    """A bill paid for friends that no statement shows yet."""
+    """A payment that others pay back, and that no statement shows yet."""
 
     what: str
     friends: tuple[str, ...]
     amount: float | None
     currency: str | None
     day: str
+    everything: bool = False  # all of it comes back
 
 
 @dataclass(frozen=True)
@@ -466,6 +468,10 @@ def _shape(
     return Query(sender, receiver, data.get("both_ways") is True, first, last)
 
 
+_ALL_OF_IT = re.compile(r"\b(everything|all of it|(whole|full|entire) (amount|bill|sum|cost))\b", re.I)
+_NOBODY = re.compile(r"((my|our|the|some|two|three|four)\s+)*(friends?|colleagues?|others?|people)", re.I)
+
+
 def _noted(data: dict[str, object], behind: dict[str, str], hidden: str) -> Noted:
     """Every friend must be a word of the message: the model cannot invent one."""
     what, friends, amount = data.get("what"), data.get("friends"), data.get("amount")
@@ -485,6 +491,7 @@ def _noted(data: dict[str, object], behind: dict[str, str], hidden: str) -> Note
         day = dt.date.fromisoformat(str(data.get("day")))
     except ValueError as e:
         raise NotUnderstood("day is not YYYY-MM-DD") from e
+    friends = [f for f in friends if not _NOBODY.fullmatch(f.strip())]  # "my friends" is no name
     names = [with_names(f.strip(), behind) for f in friends]
     names = [n.title() if n.islower() else n for n in names]
     currency = str(data["currency"]) if data.get("currency") else None
@@ -494,6 +501,7 @@ def _noted(data: dict[str, object], behind: dict[str, str], hidden: str) -> Note
         float(amount) if amount else None,
         currency,
         day.isoformat(),
+        bool(_ALL_OF_IT.search(hidden)),  # read here: the model guessed it even for a lunch
     )
 
 

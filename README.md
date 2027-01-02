@@ -95,7 +95,7 @@ kubera page                # opens in your browser
 | On the page | |
 |---|---|
 | **Month and budgets** | spending per category, and a warning when 80% of your limit is used |
-| **Shared bills** | split a payment with friends, see who still owes you, and confirm what came back. Note a shared bill on the day itself, and the page reminds you when its statement is there |
+| **Refunds** | one place for all money that comes back, from friends, an insurance or a shop: see who still owes you, and confirm what arrived. Note a shared bill on the day itself, and the page reminds you when its statement is there |
 | **Regular payments** | subscriptions, insurance and rent: cost per month, price changes; ended ones and ones with old statements stand apart |
 | **Ask** | "How much did Anna send to Ben in August?" "How much do we spend on groceries on average each month?" or "How much did we spend in Italy?" For a trip it asks for the days and suggests the flight and hotel booked before. Gemini writes the query from a question with the names replaced, and never sees a payment; Kubera checks it and counts |
 | **Correct a payment** | your choice always wins, also over Gemini |

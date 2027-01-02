@@ -10,7 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 import pandas as pd
 
@@ -18,9 +18,11 @@ from kubera import rules
 from kubera.backup import copy_of_the_day
 from kubera.book import is_spending
 from kubera.config import Config
+from kubera.privacy import is_organisation, is_private_row
 from kubera.returned import DECIDED_BY as RETURNED
 from kubera.returned import returned
 
+_INSURANCE = re.compile(r"\b(tk|aok|dak|barmer|\w*insurance|\w*versicherung|\w*krankenkasse)\b", re.I)
 CASH, TREAT = "got it another way", "not expected back"
 OPEN, BACK = "open", "paid back"
 DECIDED_BY = "split"
@@ -40,6 +42,8 @@ class Bill(TypedDict):
     currency: str
     shares: dict[str, float]
     closed: dict[str, str]
+    arrived: NotRequired[list[str]]  # shares that exist only because money was there, nobody promised them
+    firms: NotRequired[list[str]]  # who paid back and is no person: an insurance, a shop
 
 
 class Back(TypedDict):
@@ -57,6 +61,7 @@ class Plan(TypedDict):
     amount: float | None
     currency: str | None
     not_these: list[str]
+    everything: NotRequired[bool]  # the owner pays no part of it
 
 
 class Splits:
@@ -88,6 +93,11 @@ class Splits:
         ]
         return list({n.lower(): n for n in reversed(names)}.values())[::-1]
 
+    def people(self) -> list[str]:
+        """Names to hide from Gemini. A shop that refunded something is no person."""
+        firms = {f for b in self.bills.values() for f in b.get("firms", [])}
+        return [f for f in self.friends() if f not in firms and not is_organisation(f)]
+
     def split(self, row: pd.Series, shares: dict[str, float]) -> None:
         """Save or change who shared a payment. What already came back from a friend stays."""
         tx_id, paid = str(row["tx_id"]), round(-float(row["Amount (€)"]), 2)
@@ -101,6 +111,8 @@ class Splits:
             if shares.get(friend, 0.0) < self.got(tx_id, friend):
                 raise ValueError(f"{friend} already paid back more than this share. Undo that first.")
         closed = self.bills[tx_id]["closed"] if tx_id in self.bills else {}
+        firms = self.bills[tx_id].get("firms", []) if tx_id in self.bills else []
+        arrived = self.bills[tx_id].get("arrived", []) if tx_id in self.bills else []
         self.bills[tx_id] = {
             "day": str(row["Booking Date"]),
             "month": str(row["Booking Date"])[:7],
@@ -109,8 +121,32 @@ class Splits:
             "currency": str(row["Currency"]),
             "shares": shares,
             "closed": {f: how for f, how in closed.items() if f in shares},
+            "firms": [f for f in firms if f in shares],
+            "arrived": [f for f in arrived if f in shares],
         }
         self._save()
+
+    def refund(self, row: pd.Series, money: pd.Series, part: float | None = None) -> float:
+        """This money came back for this payment, whoever sent it. The rest is the owner's cost.
+
+        ``part``: how much of the money belongs here, when one refund covers several payments.
+        """
+        tx_id, sender = str(row["tx_id"]), " ".join(str(money["Payee"]).split())[:40]
+        shares = dict(self.bills[tx_id]["shares"]) if tx_id in self.bills else {}
+        for friend in shares:  # a share that was expected from them
+            if self.owed(tx_id, friend) > 0 and _named(friend, sender):
+                return self.match(money, tx_id, friend, part)
+        rest = round(-float(row["Amount (€)"]) - sum(shares.values()), 2)
+        amount = round(min(self.left(money), rest, self.left(money) if part is None else part), 2)
+        if amount <= 0 or money["Currency"] != row["Currency"]:
+            raise ValueError("Nothing of this money can belong to this payment.")
+        self.split(row, shares | {sender: round(shares.get(sender, 0.0) + amount, 2)})
+        name = next(f for f in self.bills[tx_id]["shares"] if f.lower() == sender.lower())
+        if name not in shares:
+            self.bills[tx_id].setdefault("arrived", []).append(name)
+        if not is_private_row(money):
+            self.bills[tx_id].setdefault("firms", []).append(name)
+        return self.match(money, tx_id, name, amount)
 
     def remove(self, tx_id: str) -> None:
         self.bills.pop(tx_id, None)
@@ -136,9 +172,10 @@ class Splits:
         used = sum(b["amount"] for b in self.back if b["money"] == money["tx_id"])
         return round(float(money["Amount (€)"]) - used, 2)
 
-    def match(self, money: pd.Series, tx_id: str, friend: str) -> float:
+    def match(self, money: pd.Series, tx_id: str, friend: str, part: float | None = None) -> float:
         """The owner confirmed it: as much as is open, or as much as the payment still has."""
         amount = min(self.owed(tx_id, friend), self.left(money))
+        amount = amount if part is None else round(min(amount, part), 2)
         if amount <= 0 or money["Currency"] != self.bills[tx_id]["currency"]:
             raise ValueError("Nothing of this payment can belong to this share.")
         self.back.append({"money": str(money["tx_id"]), "bill": tx_id, "friend": friend, "amount": amount})
@@ -146,13 +183,33 @@ class Splits:
         return amount
 
     def undo(self, money: str, tx_id: str, friend: str) -> None:
+        """Take it back. A share that came only from this money goes too: nobody owes it."""
+        bill = self.bills[tx_id]
+        if friend in bill.get("arrived", []):
+            taken = sum(
+                b["amount"]
+                for b in self.back
+                if (b["money"], b["bill"], b["friend"]) == (money, tx_id, friend)
+            )
+            bill["shares"][friend] = round(bill["shares"][friend] - taken, 2)
+            if bill["shares"][friend] <= 0:
+                del bill["shares"][friend]
+                bill["arrived"].remove(friend)
+            if not bill["shares"]:
+                del self.bills[tx_id]
         self.back = [b for b in self.back if (b["money"], b["bill"], b["friend"]) != (money, tx_id, friend)]
         self._save()
 
     def note(
-        self, day: str, what: str, friends: list[str], amount: float | None, currency: str | None
+        self,
+        day: str,
+        what: str,
+        friends: list[str],
+        amount: float | None,
+        currency: str | None,
+        everything: bool = False,
     ) -> None:
-        """A shared bill noted on the day itself, before any statement shows it."""
+        """A payment that comes back, noted on the day itself, before any statement shows it."""
         new = max((p["id"] for p in self.plans), default=0) + 1
         self.plans.append(
             {
@@ -163,6 +220,7 @@ class Splits:
                 "amount": amount or None,
                 "currency": currency,
                 "not_these": [],
+                "everything": everything or pays_all(friends),
             }
         )
         self._save()
@@ -185,9 +243,14 @@ def names_in(text: str) -> list[str]:
     return list({n.lower(): n for n in names if n}.values())
 
 
-def equal_shares(amount: float, friends: list[str]) -> dict[str, float]:
-    """The owner ate too; cents that do not divide are the owner's."""
-    share = int(round(amount * 100) / (len(friends) + 1)) / 100
+def pays_all(names: list[str]) -> bool:
+    """An insurance or a company pays the cost back. With friends, the owner has a part too."""
+    return bool(names) and all(_INSURANCE.search(n) or is_organisation(n) for n in names)
+
+
+def equal_shares(amount: float, friends: list[str], everything: bool = False) -> dict[str, float]:
+    """The owner ate too, unless everything comes back; cents that do not divide are the owner's."""
+    share = int(round(amount * 100) / (len(friends) + (not everything))) / 100
     return dict.fromkeys(friends, share)
 
 
@@ -224,24 +287,51 @@ def _named(friend: str, text: str) -> bool:
     """A bank prints "Mr ANNA E": every word of the friend's name must start a word there."""
     printed = re.findall(r"\w+", text.lower())
     words = re.findall(r"\w+", friend.lower())
+    if friend.lower() in ("insurance", "versicherung", "krankenkasse"):  # which one was not said
+        return bool(_INSURANCE.search(text))
     return bool(words) and all(any(p.startswith(w) for p in printed) for w in words)
+
+
+def _received(splits: Splits, book: pd.DataFrame, day: str, currency: str) -> pd.DataFrame:
+    """Money that came in after this day and can still belong to a payment."""
+    last = (dt.date.fromisoformat(day) + dt.timedelta(days=BACK_WITHIN)).isoformat()
+    rows = book[
+        (book["Amount (€)"].astype(float) > 0)
+        & (book["Currency"] == currency)
+        & book["Booking Date"].between(day, last)
+        & ~book["Excluded from Disposable Income"].astype(bool)
+        & ~book["Subcategory"].isin(_NOT_FRIENDS)
+        & (book["Categorised By"] != RETURNED)
+    ]
+    unused = [splits.left(r) > 0 for _, r in rows.iterrows()]
+    return rows[pd.Series(unused, index=rows.index, dtype=bool)]  # a bare empty list would drop the columns
+
+
+def _first_word(payee: object) -> str:
+    words = re.findall(r"\w+", str(payee).lower())
+    return words[0] if words and len(words[0]) > 3 else ""
+
+
+def maybe_refund(splits: Splits, book: pd.DataFrame, row: pd.Series) -> pd.DataFrame:
+    """Received money that can be a refund of this payment, or of several. First the same shop,
+    then the same kind of spending (an insurance for a pharmacy), then the amount that is nearest."""
+    paid = -float(row["Amount (€)"])
+    rows = _received(splits, book, str(row["Booking Date"]), str(row["Currency"]))
+    # the first word only: "Muster Apotheke" and "Shop-Apotheke" are not the same shop
+    shop = _first_word(row["Payee"])
+    other = [not shop or _first_word(p) != shop for p in rows["Payee"]]
+    kind = (rows["Main Category"] != row["Main Category"]) | (rows["Main Category"] == "")
+    found = rows.assign(_other=other, _kind=kind, _less=(paid - rows["Amount (€)"].astype(float)).abs())
+    return found.sort_values(["_other", "_kind", "_less", "Booking Date"]).drop(
+        columns=["_other", "_kind", "_less"]
+    )
 
 
 def maybe_back(splits: Splits, book: pd.DataFrame, tx_id: str, friend: str) -> pd.DataFrame:
     """Received payments that can be this friend's share, the likeliest first. Only ones with a reason:
     the friend's name, or exactly the open amount."""
     bill, owed = splits.bills[tx_id], splits.owed(tx_id, friend)
-    last = (dt.date.fromisoformat(bill["day"]) + dt.timedelta(days=BACK_WITHIN)).isoformat()
-    rows = book[
-        (book["Amount (€)"].astype(float) > 0)
-        & (book["Currency"] == bill["currency"])
-        & book["Booking Date"].between(bill["day"], last)
-        & ~book["Excluded from Disposable Income"].astype(bool)
-        & ~book["Subcategory"].isin(_NOT_FRIENDS)
-        & (book["Categorised By"] != RETURNED)
-    ]
-    unused = [splits.left(r) > 0 for _, r in rows.iterrows()]
-    rows = rows[pd.Series(unused, index=rows.index, dtype=bool)]  # a bare empty list would drop the columns
+    rows = _received(splits, book, bill["day"], bill["currency"])
     named = [_named(friend, f"{p} {n}") for p, n in zip(rows["Payee"], rows["Purpose"], strict=True)]
     exact = [splits.left(r) == owed for _, r in rows.iterrows()]
     found = rows.assign(_named=named, _exact=exact)
@@ -281,6 +371,29 @@ def maybe_bill(splits: Splits, book: pd.DataFrame, plan: Plan) -> pd.DataFrame:
     return rows.loc[order.sort_values(["amount", "fits", "day", "paid"]).index]
 
 
+def problems(splits: Splits, book: pd.DataFrame) -> list[str]:
+    """Refunds that change nothing at the moment, and why. Silence would leave a wrong total."""
+    found, rows = [], book.drop_duplicates("tx_id").set_index("tx_id")
+    for tx_id, bill in splits.bills.items():
+        name = f"{bill['day']} {bill['name']} ({bill['amount']:.2f} {bill['currency']})"
+        backs = [b for b in splits.back if b["bill"] == tx_id]
+        if tx_id not in rows.index:
+            found.append(
+                f"{name}: this payment is no longer in your statements. Remove it and mark it again."
+            )
+        elif backs and not rows.at[tx_id, "Main Category"]:
+            found.append(f"{name}: has no category yet, so the money back does not count. Choose one.")
+        elif backs and rows.at[tx_id, "Excluded from Disposable Income"]:
+            found.append(f"{name}: is an own transfer, not spending, so the money back lowers nothing.")
+        for b in backs:
+            if b["money"] not in rows.index:
+                found.append(
+                    f"{name}: the {b['amount']:.2f} from {b['friend']} are no longer in your statements. "
+                    "Undo it and choose the money again."
+                )
+    return found
+
+
 def with_splits(book: pd.DataFrame, splits: Splits) -> pd.DataFrame:
     """Money that was matched to a bill takes its category and month; the day stays the real one.
 
@@ -317,6 +430,8 @@ def with_splits(book: pd.DataFrame, splits: Splits) -> pd.DataFrame:
                 parts.append(row)
     if not parts:
         return book
+    # a table with whole amounts only is stored as integers, which would cut the cents of a part
+    book["Amount (€)"] = book["Amount (€)"].astype(float)
     kept = book[~book["tx_id"].isin({b["money"] for b in used})]
     changed = pd.DataFrame(parts, columns=book.columns).astype(book.dtypes.to_dict())
     return pd.concat([kept, changed]).sort_values(["Booking Date", "tx_id"], ignore_index=True)
