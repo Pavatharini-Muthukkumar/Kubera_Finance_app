@@ -468,6 +468,17 @@ def _shape(
     return Query(sender, receiver, data.get("both_ways") is True, first, last)
 
 
+COUNTRY_CODES = {
+    **{"austria": "AT", "belgium": "BE", "bulgaria": "BG", "china": "CN", "croatia": "HR", "cyprus": "CY"},
+    **{"czech republic": "CZ", "czechia": "CZ", "denmark": "DK", "estonia": "EE", "finland": "FI"},
+    **{"france": "FR", "germany": "DE", "greece": "GR", "hungary": "HU", "iceland": "IS", "india": "IN"},
+    **{"ireland": "IE", "italy": "IT", "japan": "JP", "latvia": "LV", "liechtenstein": "LI"},
+    **{"lithuania": "LT", "luxembourg": "LU", "malaysia": "MY", "malta": "MT", "monaco": "MC"},
+    **{"netherlands": "NL", "norway": "NO", "poland": "PL", "portugal": "PT", "romania": "RO"},
+    **{"singapore": "SG", "slovakia": "SK", "slovenia": "SI", "south africa": "ZA", "spain": "ES"},
+    **{"sri lanka": "LK", "sweden": "SE", "switzerland": "CH", "thailand": "TH", "turkey": "TR"},
+    **{"united arab emirates": "AE", "united kingdom": "GB", "united states": "US", "vietnam": "VN"},
+}
 _ALL_OF_IT = re.compile(r"\b(everything|all of it|(whole|full|entire) (amount|bill|sum|cost))\b", re.I)
 _NOBODY = re.compile(r"((my|our|the|some|two|three|four)\s+)*(friends?|colleagues?|others?|people)", re.I)
 
@@ -518,6 +529,7 @@ def _trip(
         raise NotUnderstood("country must be a two-letter code")
     place = with_names(" ".join(place.split()), behind)
     place = place.title() if place.islower() else place
+    country = COUNTRY_CODES.get(place.lower(), country)  # a fact, not a guess of the model
     days = [data.get("first_day"), data.get("last_day")]
     if None in days:
         return Trip(place, country, who)

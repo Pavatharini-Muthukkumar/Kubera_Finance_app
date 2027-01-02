@@ -289,3 +289,11 @@ def test_a_month_is_not_the_days_of_a_trip() -> None:
     )
     exact = to_query(json.dumps(july), {}, (), "Italy from 1 to 31 July")
     assert exact == Trip("Italy", "IT", None, "2026-07-01", "2026-07-31")
+
+
+def test_the_country_code_comes_from_kubera_not_from_the_model() -> None:
+    for given in (None, "FR"):
+        said = json.dumps({"about": "trip", "place": "italy", "country": given})
+        assert to_query(said, {}, (), "how much in Italy") == Trip("Italy", "IT")
+    rome = json.dumps({"about": "trip", "place": "Rome", "country": "IT"})
+    assert to_query(rome, {}, (), "how much in Rome") == Trip("Rome", "IT")
