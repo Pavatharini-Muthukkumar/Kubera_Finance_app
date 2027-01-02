@@ -24,7 +24,7 @@ from kubera.ask import (
     private_words,
     prompt_for,
 )
-from kubera.book import SYMBOLS, load_book
+from kubera.book import SYMBOLS, is_spending, load_book
 from kubera.budgets import Budgets, Status, usual
 from kubera.categorize import GeminiUnavailable, categorize, gemini_generator, waiting_for_model
 from kubera.config import Config, load_config
@@ -73,7 +73,10 @@ def payments(df: pd.DataFrame) -> None:
                 "Date": df["Booking Date"],
                 "Name": df["Payee"],
                 "Amount": [
-                    money(a, c) for a, c in zip(df["Amount (€)"].astype(float), df["Currency"], strict=True)
+                    money(a, c) + hint
+                    for a, c, hint in zip(
+                        df["Amount (€)"].astype(float), df["Currency"], money_in(df), strict=True
+                    )
                 ],
                 "Account": df["Reference Account Name"],
                 "Bank text": df["Purpose"],
@@ -81,6 +84,16 @@ def payments(df: pd.DataFrame) -> None:
         ),
         hide_index=True,
     )
+
+
+def money_in(df: pd.DataFrame) -> list[str]:
+    """Says so when money came in: easy to miss, and a share paid back lowers the spending."""
+    received = df["Amount (€)"].astype(float) > 0
+    back = received & is_spending(df)
+    still_open = received & (df["Main Category"] == "")
+    return [
+        " (paid back)" if b else " (money in)" if o else "" for b, o in zip(back, still_open, strict=True)
+    ]
 
 
 def gemini_part(book: pd.DataFrame, config: Config) -> None:

@@ -86,6 +86,8 @@ neither a rule nor a model can know it was a cab. The payment note can: write `c
 `maid`, and Kubera reads it where the bank prints it. A word it does not know is asked **once**. You can create
 your own category for it, such as *Household > Maid*, and it is remembered on your computer.
 
+When a friend pays a share back with the note `lunch`, it is not income: it lowers what lunch cost.
+
 ```bash
 kubera page                # opens in your browser
 ```
