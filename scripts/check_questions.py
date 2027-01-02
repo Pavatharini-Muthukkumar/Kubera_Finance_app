@@ -21,6 +21,7 @@ from kubera.ask import (
     ASKED,
     AskBack,
     FreeQuery,
+    Noted,
     NotUnderstood,
     Query,
     Spending,
@@ -34,6 +35,7 @@ from kubera.config import Config, Person, load_config
 from kubera.extractors.common import to_frame
 from kubera.query import find_answer
 from kubera.schema import CATEGORIES
+from kubera.splits import CASH, Splits
 from kubera.transform import harmonize, mark_excluded
 from kubera.trips import Trip
 
@@ -125,11 +127,12 @@ FREE: list[tuple[str, set[float]]] = [
     ("how much is left each month, income minus spending, in august", {2020.0}),
     ("On which day did we pay REWE the most?", {120.0}),
     ("how much interest did we get", {42.0}),
+    ("who still owes us money and how much", {25.0}),
 ]
 
 ITALY = Trip("Italy", "IT")
 # what was said before, the new question, and what it must become; "ask" means: ask the owner first
-TALKS: list[tuple[list[str], str, Query | Spending | Trip | str]] = [
+TALKS: list[tuple[list[str], str, Query | Spending | Trip | Noted | str]] = [
     ([], "How much did we spend in Italy, by category?", ITALY),
     ([], "how much i spent in italz", ITALY),
     ([], "I was in italz in july, petrol bunk and restaurant spending there", ITALY),
@@ -160,6 +163,12 @@ TALKS: list[tuple[list[str], str, Query | Spending | Trip | str]] = [
         Spending(None, None, None, NOVEMBER, NOVEMBER),
     ),
     ([], "How much did we spend on groceries since we moved to the new flat?", "ask"),
+    ([], "i payed for lunch to friends today", Noted("lunch", (), None, None, "2026-12-15")),
+    (
+        [],
+        "Paid dinner for Mia and Tom yesterday, 84 euros",
+        Noted("dinner", ("Mia", "Tom"), 84.0, "EUR", "2026-12-14"),
+    ),
     ([], "how much on food while my parents were visiting", "ask"),
     (
         ["How much on groceries since we moved?", ASKED + "When did you move?"],
@@ -217,6 +226,9 @@ def household(state: Path) -> tuple[pd.DataFrame, Config, Path]:
     book["Subcategory"] = [chosen[p][1] for p in book["Payee"]]
     book["needs_manual_input"] = False
     Budgets(config).set("EUR", "Groceries", 150)
+    dinner = book[book["Payee"] == "TRATTORIA SOLE ROMA IT"].iloc[0]
+    Splits(config).split(dinner, {"Mia": 25.0, "Tom": 10.0})
+    Splits(config).close(str(dinner["tx_id"]), "Tom", CASH)
     return mark_excluded(book), config, state
 
 

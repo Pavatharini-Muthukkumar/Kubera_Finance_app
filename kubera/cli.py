@@ -90,10 +90,11 @@ def _review(args: argparse.Namespace) -> int:
 def _month(args: argparse.Namespace) -> int:
     from kubera.answers import month_totals
     from kubera.book import SYMBOLS, load_book
+    from kubera.splits import Splits, with_splits
     from kubera.transfers import month_transfers, own_transfers
 
     config = load_config(args.config)
-    book = load_book(Path(args.out), config)
+    book = with_splits(load_book(Path(args.out), config), Splits(config))
     for currency, rows in book.groupby("Currency"):
         symbol = SYMBOLS.get(str(currency), str(currency))
         totals, still_open = month_totals(rows, args.month)

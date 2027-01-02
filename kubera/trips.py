@@ -86,6 +86,8 @@ def spending_of(book: pd.DataFrame, person: str | None, config: Config) -> pd.Da
 
 def find_parts(trip: Trip, book: pd.DataFrame, config: Config) -> Parts:
     rows = spending_of(book, trip.person, config)
+    if "Belongs To" in rows:  # a friend's share follows its bill: see ``paid_back``
+        rows = rows[rows["Belongs To"] == ""]
     first, last = dt.date.fromisoformat(str(trip.first)), dt.date.fromisoformat(str(trip.last))
     days = rows["Booking Date"]
     during = days.between(first.isoformat(), last.isoformat())
@@ -114,6 +116,11 @@ def find_parts(trip: Trip, book: pd.DataFrame, config: Config) -> Parts:
         rows[during & home],
         sorted(rows.loc[during, "Reference Account Name"].unique()),
     )
+
+
+def paid_back(book: pd.DataFrame, chosen: pd.DataFrame) -> pd.DataFrame:
+    """What friends paid back for these payments, whenever it arrived."""
+    return book[book["Belongs To"].isin(chosen["tx_id"])] if "Belongs To" in book else book.iloc[:0]
 
 
 def _plus(day: dt.date, days: int) -> str:

@@ -18,6 +18,7 @@ import pandas as pd
 from kubera.ask import (
     AskBack,
     FreeQuery,
+    Noted,
     NotUnderstood,
     OtherTopic,
     Query,
@@ -32,6 +33,7 @@ from kubera.book import SYMBOLS, is_spending
 from kubera.budgets import Budgets
 from kubera.config import Config
 from kubera.regular import regular_payments
+from kubera.splits import Splits, who_owes
 from kubera.transfers import own_transfers
 from kubera.trips import Trip, countries
 
@@ -68,6 +70,11 @@ def database(book: pd.DataFrame, config: Config, out: Path) -> sqlite3.Connectio
     counts = ~book["Excluded from Disposable Income"].astype(bool)
     is_income = rows["category"] == "Income"
     spending = rows[is_spending(book)]
+    shared = who_owes(splits := Splits(config))
+    accounts = book.set_index("tx_id")[["Reference Account", "Reference Account Name"]]
+    paid_by = [
+        config.holder(*accounts.loc[i]) or None if i in accounts.index else None for i in shared["tx_id"]
+    ]
     transfers = own_transfers(book, config).rename(
         columns={
             "Date": "date",
@@ -104,6 +111,21 @@ def database(book: pd.DataFrame, config: Config, out: Path) -> sqlite3.Connectio
         ),
         "limits": pd.DataFrame(limits, columns=["category", "currency", "amount_per_month"]),
         "balances": _balances(out),
+        "shared_bills": pd.DataFrame(
+            {
+                "date": shared["Date"],
+                "month": shared["Month"],
+                "shop": shared["Bill"],
+                "bill_amount": [splits.bills[i]["amount"] for i in shared["tx_id"]],
+                "friend": shared["Friend"],
+                "friend_amount": shared["Share"],
+                "paid_back_amount": shared["Paid back"],
+                "open_amount": shared["Open"],
+                "currency": shared["Currency"],
+                "status": shared["Status"],
+                "paid_by": paid_by,
+            }
+        ),
     }
     db = sqlite3.connect(":memory:")
     for name, table in tables.items():
@@ -204,6 +226,7 @@ class Result:
     table: pd.DataFrame
     sql: str = ""
     trip: Trip | None = None  # the page asks for its days and what belongs to it
+    noted: Noted | None = None  # the page asks before it saves this
     asks: str = ""  # Kubera needs to know something first
     continues: bool = False  # the question only makes sense with the ones before it
 
@@ -238,7 +261,7 @@ def find_answer(
 
 
 def _run(
-    query: Query | Spending | FreeQuery | Trip | AskBack,
+    query: Query | Spending | FreeQuery | Trip | AskBack | Noted,
     behind: dict[str, str],
     must_use: set[str],
     book: pd.DataFrame,
@@ -247,6 +270,8 @@ def _run(
 ) -> Result:
     if isinstance(query, AskBack):
         return Result([], pd.DataFrame(), asks=with_names(query.question, behind))
+    if isinstance(query, Noted):
+        return Result([], pd.DataFrame(), noted=query)
     if isinstance(query, Trip):
         return Result([], pd.DataFrame(), trip=query)
     if isinstance(query, FreeQuery):
