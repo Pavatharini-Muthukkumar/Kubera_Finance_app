@@ -231,7 +231,7 @@ def test_note_decides_upi_spending_and_outranks_the_shop_rule(config: Config) ->
         {**base, "Amount (€)": -180.0, "Payee": "DRIVER ONE", "Purpose": "cab"},
         {**base, "Amount (€)": -220.0, "Payee": "DRIVER TWO", "Purpose": "cab home"},
         {**base, "Amount (€)": -90.0, "Payee": "ZEPTO", "Purpose": "medicine"},
-        {**base, "Amount (€)": 500.0, "Payee": "FRIEND", "Purpose": "dinner"},  # money in: not spending
+        {**base, "Amount (€)": 500.0, "Payee": "FRIEND", "Purpose": "dinner"},  # a share paid back
         {**base, "Amount (€)": -50.0, "Payee": "STRANGER", "Purpose": "UPI"},
     ]
     out = categorize(harmonize([to_frame(rows, iban="H", account_name="H", source="a")], config), config)
@@ -240,7 +240,7 @@ def test_note_decides_upi_spending_and_outranks_the_shop_rule(config: Config) ->
         "DRIVER ONE": "note",
         "DRIVER TWO": "note",
         "ZEPTO": "note",
-        "FRIEND": "",
+        "FRIEND": "note",
         "STRANGER": "",
     }
 

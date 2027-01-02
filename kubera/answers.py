@@ -42,7 +42,12 @@ def name_key(row: pd.Series) -> str:
 
 def own_note(row: pd.Series) -> str:
     """The note the owner typed on a UPI or IMPS payment, or "" if there is none."""
-    if row["Transaction Type"] not in (UPI, IMPS) or float(row["Amount (€)"]) >= 0:
+    return _typed_note(row) if float(row["Amount (€)"]) < 0 else ""
+
+
+def _typed_note(row: pd.Series) -> str:
+    """The note on a UPI or IMPS payment, whoever typed it."""
+    if row["Transaction Type"] not in (UPI, IMPS):
         return ""
     note = _key(row["Purpose"])
     return "" if _NO_NOTE.fullmatch(note) else note
@@ -79,20 +84,26 @@ class Answers:
         if hit := self.data["payments"].get(row["tx_id"]):
             return (hit[0], hit[1]), "you"
         if note := own_note(row):
-            # the longest learned note wins: "maid gift" before "maid"
-            for known in sorted(self.data["notes"], key=len, reverse=True):
-                if re.search(rf"(?<!\w){re.escape(known)}(?!\w)", note):
-                    main, sub = self.data["notes"][known]
-                    return (main, sub), "note"
-            if built_in := rules.from_note(note):
-                return built_in, "note"
-            return None  # an unknown word: ask, rather than let the name decide
+            pair = self._from_note(note)  # an unknown word: ask, rather than let the name decide
+            return (pair, "note") if pair else None
+        # "Lunch" on money that came in: a friend paid a share back, so it lowers what lunch cost.
+        # "Rent" can be a tenant who pays, so that is asked.
+        if (back := self._from_note(_typed_note(row))) and back != ("Housing", "Rent"):
+            return back, "note"
         if hit := self.data["names"].get(name_key(row)):
             return (hit[0], hit[1]), "you"
         german_transfer = row["Currency"] == "EUR" and float(row["Amount (€)"]) < 0 and is_private_row(row)
         if german_transfer and (known_word := rules.from_note(str(row["Purpose"]), german=True)):
             return known_word, "note"
         return None
+
+    def _from_note(self, note: str) -> Pair | None:
+        # the longest learned note wins: "maid gift" before "maid"
+        for known in sorted(self.data["notes"], key=len, reverse=True):
+            if re.search(rf"(?<!\w){re.escape(known)}(?!\w)", note):
+                main, sub = self.data["notes"][known]
+                return main, sub
+        return rules.from_note(note)
 
     def correction(self, row: pd.Series) -> Pair | None:
         """What the owner chose for this payment or this name. It outranks even the own-account rule."""

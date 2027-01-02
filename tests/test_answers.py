@@ -13,6 +13,7 @@ from kubera.answers import Answers, ask_owner, month_totals, parse_choice, quest
 from kubera.categorize import categorize
 from kubera.config import Config
 from kubera.extractors.common import to_frame
+from kubera.page import money_in
 from kubera.transform import harmonize
 
 
@@ -137,3 +138,28 @@ def test_review_and_month_commands(
     printed = capsys.readouterr().out
     assert "Household > Maid" in printed and "2,500.00 ₹" in printed and "180.00 ₹" in printed
     assert "No category yet" not in printed
+
+
+def test_the_note_counts_on_money_that_came_back(config: Config) -> None:
+    """A friend pays a share back and writes what it was for: no question, and lunch costs less."""
+    Answers(config).learn("notes", "maid", ("Household", "Maid"))
+    df = table(
+        config,
+        upi(1, 355, "RAVI", "Lunch"),
+        upi(2, 100, "MEENA", "maid"),
+        upi(3, 9000, "PRIYA", "rent"),  # could be a tenant: asked
+        upi(4, 20, "SELVI"),
+    )
+    assert df.set_index("Payee")["Subcategory"].to_dict() == {
+        "RAVI": "Restaurant",
+        "MEENA": "Maid",
+        "PRIYA": "",
+        "SELVI": "",
+    }
+    assert month_totals(df, "2026-11")[0]["Dining Out > Restaurant"] == -355
+    assert dict(zip(df["Payee"], money_in(df), strict=True)) == {
+        "RAVI": " (paid back)",
+        "MEENA": " (paid back)",
+        "PRIYA": " (money in)",
+        "SELVI": " (money in)",
+    }
