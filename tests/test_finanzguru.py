@@ -3,6 +3,7 @@
 import pandas as pd
 import pytest
 
+from kubera.book import load_book
 from kubera.extractors import extract_file, finanzguru
 from kubera.pipeline import run
 from kubera.privacy import is_private
@@ -101,3 +102,55 @@ def test_a_booking_that_is_also_in_a_bank_pdf_counts_once(config):
 def test_every_translation_names_a_main_and_a_sub_category(target):
     assert all(target)
     assert finanzguru.SELF in EXCLUDED_PAIRS
+
+
+@pytest.mark.parametrize(
+    ("shop", "given", "amount", "expected"),
+    [
+        ("Amazon Media EU", ("Finanzen", "Steuern"), -22.99, ("Leisure", "Subscription")),
+        ("Stadt Musterstadt", ("Finanzen", "Steuern"), -58.0, ("Government", "Taxes")),
+        (
+            "Deutsche Bahn Connect",
+            ("Mobilitaet", "Sharing / Gemietet"),
+            -9.0,
+            ("Mobility", "Shared Mobility"),
+        ),
+        ("EasyPark", ("Mobilitaet", "Auto"), -3.0, ("Car", "Parking")),
+        ("Tiefgarage Nord", ("Mobilitaet", "Auto"), -3.0, ("Car", "Parking")),
+        ("Deutsche Post", ("Mobilitaet", "Bus & Bahn"), -9.0, ("Shopping", "Other Shopping")),
+        ("McFit", ("Freizeit", "Sport"), -20.0, ("Lifestyle", "Gym Membership")),
+        ("N-Ergie", ("Wohnen", "Sonstiges Wohnen"), 102.0, ("Housing", "Electricity")),  # paid back
+        ("PayPal", ("Einnahmen", "Sonstige Einnahmen"), -100.0, ("", "")),
+        ("Example Bank", ("Finanzen", "Kredit"), -845.71, ("Banking", "Loan")),
+        ("Aldi Sued", ("Sonstiges", "Bargeld"), -50.0, ("Banking", "Cash")),  # cash at the till: stays
+        ("Yello Strom", ("Einnahmen", "Sonstige Einnahmen"), 40.0, ("Income", "Other Income")),
+    ],
+)
+def test_clearly_wrong_or_vague_categories_are_corrected(config, tmp_path, shop, given, amount, expected):
+    main, sub = given
+    row = booking(
+        **{
+            "Beguenstigter/Auftraggeber": shop,
+            "Betrag": amount,
+            "Analyse-Hauptkategorie": main,
+            "Analyse-Unterkategorie": sub,
+        }
+    )
+    pd.DataFrame([row]).to_excel(tmp_path / "export.xlsx", index=False)
+    found = run(tmp_path, config).transactions.iloc[0]
+    assert (found["Main Category"], found["Subcategory"]) == expected
+
+
+def test_the_old_name_of_a_loan_is_still_read(tmp_path, config):
+    table = read(config, booking()).assign(**{"Main Category": "Banking", "Subcategory": "Credit"})
+    table.to_csv(tmp_path / "transactions.csv", index=False)
+    assert load_book(tmp_path, config)["Subcategory"].tolist() == ["Loan"]
+
+
+def test_a_bank_transfer_to_a_person_is_no_ticket(config, tmp_path):
+    ticket = {"Analyse-Hauptkategorie": "Mobilitaet", "Analyse-Unterkategorie": "Bus & Bahn"}
+    paid = {**ticket, "Beguenstigter/Auftraggeber": "Ben Example", "Betrag": -900.0, "Verwendungszweck": ""}
+    rows = [booking(**paid, **{"Analyse-Umsatzart": kind}) for kind in ("Ueberweisung", "Kartenzahlung")]
+    pd.DataFrame(rows).to_excel(tmp_path / "export.xlsx", index=False)
+    found = run(tmp_path, config).transactions.set_index("Transaction Type")["Subcategory"]
+    assert found.to_dict() == {"Bank Transfer": "", "Card Payment": "Public Transport"}

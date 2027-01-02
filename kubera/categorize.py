@@ -15,7 +15,7 @@ from kubera import rules
 from kubera.answers import Answers
 from kubera.config import Config
 from kubera.privacy import is_company_transfer, is_private, purpose_words, text_to_send
-from kubera.schema import CATEGORIES, is_valid_category
+from kubera.schema import CATEGORIES, RENAMED, is_valid_category
 from kubera.transform import mark_excluded
 
 log = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ Allowed categories (Main Category -> Subcategories). Use ONLY these exact pairs:
 Rules:
 - Judge the merchant, the purpose text and any recognisable pattern together.
 - Drugstores (dm, Rossmann, Müller) are Groceries -> Drugstore unless the text clearly says otherwise.
-- Paying off a credit card is Banking -> Credit Card Statement.
+- Paying off a credit card is Banking -> Credit Card Statement. A loan instalment is Banking -> Loan.
 - "(India)" marks a payment in India. Banks there cut names off ("MALABAR GOL" is Malabar Gold, a jeweller),
   and a hotel is often a restaurant.
 - "(money received)" marks money that came in: an Income pair, or a refund.
@@ -134,7 +134,8 @@ class CategoryCache:
         return " ".join(text.lower().split())
 
     def get(self, text: str) -> list[str] | None:
-        return self.data.get(self.key(text))
+        found = self.data.get(self.key(text))
+        return list(RENAMED.get((found[0], found[1]), found)) if found else None
 
     def put(self, text: str, main: str, sub: str) -> None:
         self.data[self.key(text)] = [main, sub]

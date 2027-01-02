@@ -11,8 +11,10 @@ from pathlib import Path
 
 import pandas as pd
 
+from kubera import rules
 from kubera.config import Config
 from kubera.extractors.common import ExtractResult, to_frame
+from kubera.privacy import is_organisation
 from kubera.schema import EXCLUDED_PAIRS, PRIVATE_TRANSFER
 
 BANK = "Finanzguru"
@@ -27,6 +29,7 @@ _NEEDED = {
     "Analyse-Unterkategorie",
     "Analyse-Umbuchung",
 }
+_NUMBERS = {"Buchungstag", "Betrag", "Kontostand"}
 _TYPES = {
     "SEPA-Lastschrift": "SEPA Direct Debit",
     "Ueberweisung": "Bank Transfer",
@@ -49,7 +52,7 @@ CATEGORY = {
     ("Essen & Trinken", "Lieferservice"): ("Dining Out", "Delivery"),
     ("Essen & Trinken", "Restaurants"): ("Dining Out", "Restaurant"),
     ("Finanzen", "Bankgebuehren"): ("Banking", "Bank Fees"),
-    ("Finanzen", "Kredit"): ("Banking", "Credit"),
+    ("Finanzen", "Kredit"): ("Banking", "Loan"),
     ("Finanzen", "Sonstige Finanzausgaben"): ("Banking", "Other Finance"),
     ("Finanzen", "Steuern"): ("Government", "Taxes"),
     ("Freizeit", "Buecher & Zeitungen"): ("Shopping", "Other Shopping"),
@@ -97,6 +100,13 @@ CATEGORY = {
     ("Wohnen", "Strom"): ("Housing", "Electricity"),
 }
 
+# Shops the app files under the wrong main category.
+_ALWAYS = [
+    (re.compile(r"\bdeutsche ?post\b", re.I), ("Shopping", "Other Shopping")),
+    (re.compile(r"\bmcfit\b", re.I), ("Lifestyle", "Gym Membership")),
+    (re.compile(r"\bamazon (media|instant video)\b", re.I), ("Leisure", "Subscription")),
+]
+
 
 def is_export(path: Path) -> bool:
     if path.suffix.lower() not in (".xlsx", ".xls"):
@@ -111,8 +121,8 @@ def extract(path: Path, config: Config) -> list[ExtractResult]:
 def parse_sheet(sheet: pd.DataFrame, source: str, config: Config) -> list[ExtractResult]:
     """One result per account. Old balances are left out: they would look like today's."""
     sheet = sheet.copy()
-    for column in sheet.select_dtypes(exclude=["number", "datetime"]).columns:
-        sheet[column] = sheet[column].fillna("").astype(str).str.strip()
+    for column in set(sheet.columns) - _NUMBERS:  # an empty text column is read as numbers
+        sheet[column] = sheet[column].astype(object).fillna("").astype(str).str.strip()
     results = []
     for account, part in sheet.groupby(sheet["Referenzkonto"].map(account_id), sort=False):
         rows = [{str(k): v for k, v in r.items()} for r in part.to_dict("records")]
@@ -154,4 +164,23 @@ def _category(r: dict[str, object]) -> tuple[str, str]:
     pair = CATEGORY.get((str(r["Analyse-Hauptkategorie"]), str(r["Analyse-Unterkategorie"])), ("", ""))
     if str(r["Analyse-Umbuchung"]).lower() == "ja" and pair not in EXCLUDED_PAIRS:
         return SELF
-    return pair
+    shop = str(r["Beguenstigter/Auftraggeber"])
+    paid = float(str(r["Betrag"])) < 0
+    for name, right in _ALWAYS:
+        if name.search(shop):
+            return right
+    known = rules.match(shop)
+    if known and known[0] == pair[0]:
+        return known  # "Maintenance" at a car park is "Parking"
+    return ("", "") if _impossible(pair, shop, paid, str(r.get("Analyse-Umsatzart", ""))) else pair
+
+
+def _impossible(pair: tuple[str, str], shop: str, paid: bool, kind: str) -> bool:
+    """A category the app cannot have right. The payment stays open, so that the owner is asked."""
+    if pair == ("Government", "Taxes"):
+        return not is_organisation(shop)  # it filed a streaming service under taxes
+    if pair[0] == "Income":
+        return paid
+    # a ticket or a meal is not paid by bank transfer to somebody who is neither a company nor a known shop
+    by_transfer = paid and kind == "Ueberweisung" and pair[0] in {"Mobility", "Dining Out"}
+    return by_transfer and not is_organisation(shop) and rules.match(shop) is None
