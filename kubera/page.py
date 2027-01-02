@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import re
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pandas as pd
@@ -11,31 +14,55 @@ import streamlit as st
 
 from kubera.answers import Answers, month_totals, name_key, parse_choice, questions, title
 from kubera.ask import (
+    ASKED,
     EXAMPLES,
     NotUnderstood,
     UnknownPerson,
     categories_to_send,
-    find_people,
+    conversation,
     hide_names,
     private_words,
     prompt_for,
 )
 from kubera.book import SYMBOLS, load_book
 from kubera.budgets import Budgets, Status, usual
-from kubera.categorize import GeminiUnavailable, gemini_generator
+from kubera.categorize import GeminiUnavailable, categorize, gemini_generator, waiting_for_model
 from kubera.config import Config, load_config
 from kubera.months import find_gaps, load_statements
-from kubera.query import find_answer
-from kubera.regular import regular_payments
+from kubera.query import find_answer, with_symbols
+from kubera.regular import ENDED, RUNNING, UNKNOWN, regular_payments
 from kubera.transfers import month_transfers, own_transfers
+from kubera.trips import Trip, Trips, cost, find_parts, known_stays
 
 SHOWN = 10  # questions at a time
+REMEMBERED = 6  # messages of a conversation
 ALWAYS, ONCE = "Always for this name", "Only these payments"
 
 
 def money(amount: float, currency: str) -> str:
     amount = round(amount, 2) + 0.0  # never "-0.00"
     return f"{amount:,.2f} {SYMBOLS.get(currency, currency)}"
+
+
+def fingerprint(out: Path, config: Config) -> str:
+    """Changes when a statement table, an answer, a remembered category or a setting changes.
+
+    Not for budgets and trips: they change none of the cached tables.
+    """
+    digest = hashlib.sha256(repr(config).encode())
+    decided = [p for n in ("my_answers", "category_cache") if (p := config.state_dir / f"{n}.json").exists()]
+    for path in sorted([*out.glob("*.csv"), *out.glob("*/*.csv"), *decided]):
+        digest.update(f"{path.resolve()}|".encode() + path.read_bytes())
+    return digest.hexdigest()
+
+
+@st.cache_data(max_entries=2, show_spinner="Reading your bookings")
+def cached_tables(state: str, _out: Path, _config: Config) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """All bookings, own transfers and regular payments: worked out again only when ``state`` changes."""
+    book = load_book(_out, _config)
+    if book.empty:
+        return book, book, book
+    return book, own_transfers(book, _config), regular_payments(book)
 
 
 def payments(df: pd.DataFrame) -> None:
@@ -56,7 +83,32 @@ def payments(df: pd.DataFrame) -> None:
     )
 
 
-def sort_tab(book: pd.DataFrame, answers: Answers) -> None:
+def gemini_part(book: pd.DataFrame, config: Config) -> None:
+    """Shops and companies still open: Gemini sorts them with one click, and the owner sees what is sent."""
+    texts = waiting_for_model(book, config)
+    if texts:
+        names = "Names of people can be among them." if config.send_names else "No names of people."
+        st.text(f"Gemini can sort {len(texts)} payees. {names}")
+        with st.expander("What Gemini would see"):
+            st.dataframe(pd.DataFrame({"Text": texts}), hide_index=True)
+        if st.button("Let Gemini sort them", type="primary"):
+            try:
+                with st.spinner("Asking Gemini"):
+                    done = categorize(book, config, gemini_generator(config.gemini_model))
+            except KeyError:
+                st.error(
+                    "This needs a Gemini key: add GEMINI_API_KEY to the .env file, then restart the page."
+                )
+                return
+            if done.attrs["gemini_errors"]:
+                st.session_state["gemini problem"] = True
+            st.rerun()
+    if st.session_state.pop("gemini problem", False):
+        st.warning("Gemini did not answer for all of them. Please try again in a minute.")
+
+
+def sort_tab(book: pd.DataFrame, answers: Answers, config: Config) -> None:
+    gemini_part(book, config)
     accounts = ["All accounts", *sorted(book["Reference Account Name"].unique())]
     account = st.selectbox("Account", accounts, key="account")
     todo = book if account == accounts[0] else book[book["Reference Account Name"] == account]
@@ -158,8 +210,7 @@ def correct_tab(book: pd.DataFrame, answers: Answers) -> None:
     correct_payment(rows, answers, "correct")
 
 
-def transfers_part(book: pd.DataFrame, config: Config, month: str) -> None:
-    moved = own_transfers(book, config)
+def transfers_part(moved: pd.DataFrame, month: str) -> None:
     summary = month_transfers(moved, month)
     if summary.empty:
         return
@@ -228,7 +279,7 @@ def month_has_open(book: pd.DataFrame, month: str) -> bool:
     return bool(book.loc[book["Month"] == month, "needs_manual_input"].any())
 
 
-def month_tab(book: pd.DataFrame, config: Config, answers: Answers, budgets: Budgets) -> None:
+def month_tab(book: pd.DataFrame, moved: pd.DataFrame, answers: Answers, budgets: Budgets) -> None:
     month = st.selectbox("Month", sorted(book["Month"].unique(), reverse=True), key="month")
     show_budgets([s for s in budgets.status(book, str(month)) if s.level != "fine"])
     for currency in sorted(book.loc[book["Month"] == month, "Currency"].unique()):
@@ -254,24 +305,41 @@ def month_tab(book: pd.DataFrame, config: Config, answers: Answers, budgets: Bud
             listed = rows[(rows["Month"] == month) & (name == picked)]
             payments(listed)
             correct_payment(listed, answers, f"month {currency}")
-    transfers_part(book, config, str(month))
+    transfers_part(moved, str(month))
 
 
-def regular_tab(book: pd.DataFrame) -> None:
+def regular_table(rows: pd.DataFrame, currency: str) -> None:
+    if rows.empty:
+        st.text("None of your newest statements shows one.")
+        return
+    shown = rows.drop(columns=["Currency", "Status"])
+    shown["Last amount"] = [money(v, currency) for v in rows["Last amount"]]
+    shown["Per month"] = [money(v, currency) for v in rows["Per month"]]
+    if (rows["Status"] != RUNNING).all():
+        shown = shown.drop(columns=["Per month", "Next"])
+    st.dataframe(shown, hide_index=True)
+
+
+def regular_tab(found: pd.DataFrame) -> None:
     """Subscriptions, insurance, rent: everything that comes back at a steady interval."""
-    found = regular_payments(book)
     if found.empty:
         st.info("No regular payment found yet. Kubera needs at least 3 payments to the same name.")
         return
     for currency, rows in found.groupby("Currency"):
         st.metric("Regular payments per month", money(float(rows["Per month"].sum()), str(currency)))
-        shown = rows.drop(columns="Currency")
-        for column in ("Last amount", "Per month"):
-            shown[column] = [money(v, str(currency)) for v in rows[column]]
-        st.dataframe(shown, hide_index=True)
+        regular_table(rows[rows["Status"] == RUNNING], str(currency))
+        for status, heading in (
+            (UNKNOWN, "Not sure: newer statements of the account are missing"),
+            (ENDED, "Ended, or not paid any more"),
+        ):
+            part = rows[rows["Status"] == status]
+            if len(part):
+                with st.expander(f"{heading} ({len(part)}, {SYMBOLS.get(str(currency), str(currency))})"):
+                    regular_table(part, str(currency))
     st.caption(
         "Found when a payment to the same name comes at least 3 times at a steady interval with a similar "
-        "amount. A yearly payment is divided by 12. One that may have ended counts as 0 per month."
+        "amount. Shops you visit often are left out. A yearly payment is divided by 12. Only payments "
+        "that still run are in the sum."
     )
 
 
@@ -281,33 +349,38 @@ def ask_tab(book: pd.DataFrame, config: Config, answers: Answers, out: Path) -> 
         "Ask anything about your payments, transfers, income and budgets. Your question goes to Google "
         "Gemini with the names Kubera knows replaced; no payment is sent. Kubera does the counting."
     )
-    if typed := st.chat_input("Your question", key="question"):
+    if typed := " ".join((st.chat_input("Your question, or your answer", key="question") or "").split()):
         st.session_state["asked"] = typed
+        st.session_state["before"] = st.session_state.get("conversation", [])[-REMEMBERED:]
     asked = st.session_state.get("asked")
     if not asked:
         st.caption("For example: " + " Or: ".join(EXAMPLES))
         return
+    before: list[str] = st.session_state["before"]
     with st.chat_message("user"):
         st.text(asked)
     with st.chat_message("assistant"):
-        question = find_people(asked, config)
+        messages = [*before, asked]
+        question = conversation(messages, config)
         choices = {}
         for word, who in question.unclear.items():
-            choice = st.radio(f'Who is "{word}"?', who, index=None, key=f"who|{asked}|{word}")
+            choice = st.radio(f'Who is "{word}"?', who, index=None, key=f"who|{messages[0]}|{word}")
             if choice:
                 choices[word] = choice
         if len(choices) < len(question.unclear):
             return
         private = private_words(book)
-        hidden, behind = hide_names(question, choices, private)
+        text, behind = hide_names(question, choices, private)
+        *earlier, hidden = text.split("\n")
         categories = categories_to_send(answers.categories(), config, private)
         with st.expander("What Gemini sees"):
-            st.text(hidden)
+            st.text(text)
             st.caption("Also sent: today's date, the list of categories and the names of the tables.")
-        prompt = prompt_for(hidden, categories, dt.date.today())
+        prompt = prompt_for(hidden, categories, dt.date.today(), earlier)
+        data = (book, config, out)
         try:
             found = find_answer(
-                prompt, lambda p: model_answer(p, config), hidden, behind, categories, (book, config, out)
+                prompt, lambda p: model_answer(p, config), hidden, behind, categories, data, earlier
             )
         except KeyError:
             st.text("This needs a Gemini key: add GEMINI_API_KEY to the .env file, then restart the page.")
@@ -322,6 +395,15 @@ def ask_tab(book: pd.DataFrame, config: Config, answers: Answers, out: Path) -> 
             st.text("I could not turn this into a question about your money. Please say it in another way.")
             st.text("For example: " + " Or: ".join(EXAMPLES))
             return
+        said = [*before, asked] if found.continues else [asked]
+        if found.continues:
+            st.caption("Together with what you said before.")
+        if found.asks:
+            st.text(found.asks)
+            said.append(ASKED + found.asks)
+        if found.trip:
+            said += trip_part(found.trip, book, config)
+        st.session_state["conversation"] = said
         for line in found.lines:
             st.text(line)
         if len(found.table):
@@ -329,6 +411,85 @@ def ask_tab(book: pd.DataFrame, config: Config, answers: Answers, out: Path) -> 
         if found.sql:
             with st.expander("The query Gemini wrote"):
                 st.code(found.sql, language="sql")
+
+
+def plain(text: str) -> str:
+    """Bank texts are data: a checkbox would read "*" or "[" as markup."""
+    return re.sub(r"([\\`*_{}\[\]()<>#+\-.!|~:$])", r"\\\1", text)
+
+
+def trip_part(trip: Trip, book: pd.DataFrame, config: Config) -> list[str]:
+    """The cost of a trip. Asks for its days if the question has none. Returns what was said, for the chat."""
+    said = []
+    if trip.first is None or trip.last is None:
+        when = f"When were you in {trip.place}?"
+        key = f"days|{trip.key}"
+        st.text(f"{when} Choose the first and the last day, or type them.")
+        for first, last in known_stays(trip, book, config)[:3]:
+            days = (dt.date.fromisoformat(first), dt.date.fromisoformat(last))
+            st.button(
+                f"{first} to {last}: card payments there",
+                key=f"stay|{trip.key}|{first}",
+                on_click=st.session_state.update,
+                args=({key: days},),
+            )
+        chosen = st.date_input("First and last day", value=[], max_value=dt.date.today(), key=key)
+        said.append(ASKED + when)
+        if not isinstance(chosen, tuple) or len(chosen) != 2:
+            return said
+        trip = replace(trip, first=chosen[0].isoformat(), last=chosen[1].isoformat())
+        said.append(f"From {trip.first} to {trip.last}")
+    parts, trips = find_parts(trip, book, config), Trips(config)
+    saved = trips.choices(trip)
+    every = pd.concat([parts.counted, parts.suggested, parts.home]).set_index("tx_id")
+    labels = {
+        str(i): f"{d}  {money(-float(a), c)}  {p}"
+        for i, d, a, c, p in zip(
+            every.index,
+            every["Booking Date"],
+            every["Amount (€)"],
+            every["Currency"],
+            every["Payee"],
+            strict=True,
+        )
+    }
+    result = st.container()
+    added = []
+    asked = parts.suggested["tx_id"].tolist()[:SHOWN]
+    if asked:
+        st.text("Did any of these belong to the trip?")
+        for i in asked:
+            if st.checkbox(plain(labels[i]), value=i in saved["added"], key=f"trip|{trip.key}|{i}"):
+                added.append(i)
+    others = [*parts.home["tx_id"], *parts.suggested["tx_id"].tolist()[SHOWN:]]
+    if others:
+        added += st.multiselect(
+            f"Left out, mostly costs at home ({len(others)}). Add one that belongs to the trip",
+            others,
+            default=[i for i in others if i in saved["added"]],
+            format_func=labels.__getitem__,
+            key=f"trip add|{trip.key}",
+        )
+    on_days = parts.counted["tx_id"].tolist()
+    left_out = st.multiselect(
+        f"Counted from the days of the trip ({len(on_days)}). Take out one that does not belong to it",
+        on_days,
+        default=[i for i in on_days if i in saved["left out"]],
+        format_func=labels.__getitem__,
+        key=f"trip out|{trip.key}",
+    )
+    trips.remember(trip, added, left_out)
+    chosen_rows = every.loc[[i for i in on_days if i not in left_out] + added].reset_index()
+    lines, table = cost(trip, chosen_rows)
+    with result:
+        for line in lines:
+            st.text(line)
+        if len(table):
+            st.dataframe(with_symbols(table), hide_index=True)
+            with st.expander("Show each payment"):
+                payments(chosen_rows.sort_values("Booking Date"))
+        st.text("Accounts with payments on these days: " + (", ".join(parts.accounts) or "none") + ".")
+    return said
 
 
 def model_answer(prompt: str, config: Config) -> str:
@@ -365,7 +526,7 @@ def main(out: Path) -> None:
     answers, budgets = Answers(config), Budgets(config)
     if not (answers.backup() and budgets.backup()):
         st.warning(f"Your answers are saved, but not copied to {config.backup_dir}. Is the drive connected?")
-    book = load_book(out, config)
+    book, moved, steady = cached_tables(fingerprint(out, config), out, config)
     if book.empty:
         st.info("No bookings yet. Run `kubera run` first, then reload this page.")
         return
@@ -385,11 +546,11 @@ def main(out: Path) -> None:
         ]
     )
     with sort:
-        sort_tab(book, answers)
+        sort_tab(book, answers, config)
     with month:
-        month_tab(book, config, answers, budgets)
+        month_tab(book, moved, answers, budgets)
     with regular:
-        regular_tab(book)
+        regular_tab(steady)
     with limits:
         budgets_tab(book, answers, budgets)
     with chat:

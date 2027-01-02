@@ -200,5 +200,43 @@ def test_page_says_when_the_backup_folder_is_missing(folder: Path) -> None:
     assert "not copied" in at.warning[0].value and "1 without a category" in at.caption[0].value
 
 
+def test_gemini_sorts_the_shops_with_one_click(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = Config(state_dir=folder / ".state")
+    shop = {**upi(5, -900, "LAMP CORNER", ""), "Transaction Type": "DEBIT CARD"}
+    (folder / "out" / "axis").mkdir()
+    cli._in_rupees(table(config, shop)).to_csv("out/axis/transactions_inr.csv", index=False)
+
+    def generate(prompt: str) -> str:
+        return '[{"id": 0, "main_category": "Housing", "subcategory": "Furniture"}]'
+
+    at = page()
+    button = next(b for b in at.button if b.label == "Let Gemini sort them")
+    button.click().run()
+    assert any("GEMINI_API_KEY" in e.value for e in at.error)
+    monkeypatch.setattr("kubera.page.gemini_generator", lambda model: generate)
+    next(b for b in at.button if b.label == "Let Gemini sort them").click().run()
+    assert not at.exception
+    assert "Let Gemini sort them" not in [b.label for b in at.button]  # nothing is waiting any more
+    book = load_book(folder / "out", config).set_index("Payee")
+    assert book.at["LAMP CORNER", "Subcategory"] == "Furniture"
+
+
 def test_nothing_open_is_shown_without_a_minus() -> None:
     assert money(-0.0, "EUR") == "0.00 €" and money(-0.001, "EUR") == "0.00 €"
+
+
+def test_a_click_without_a_change_does_not_work_everything_out_again(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loads = []
+    monkeypatch.setattr("kubera.page.load_book", lambda *a: loads.append(1) or load_book(*a))
+    at = page()
+    at.run()
+    assert len(loads) == 1
+    save(at, "notes", "maid", "Household > Maid")  # an answer must show at once
+    assert len(loads) == 2
+    extra = pd.read_csv("out/icici/transactions_inr.csv").assign(tx_id="new-0")
+    (folder / "out" / "axis").mkdir()
+    extra.to_csv("out/axis/transactions_inr.csv", index=False)  # so must a new statement
+    assert at.run().caption[0].value.startswith("5 bookings")
+    assert len(loads) == 3

@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import json
+import re
+
 import pandas as pd
 import pytest
 from test_proven import spy
 
+from kubera import rules
 from kubera.answers import Answers, questions, title
-from kubera.categorize import categorize
+from kubera.categorize import categorize, waiting_for_model
 from kubera.config import Config
 from kubera.extractors import deutsche_bank, dkb, n26
-from kubera.privacy import is_organisation, is_private, organisation_name
+from kubera.extractors.common import to_frame
+from kubera.privacy import is_organisation, is_private, organisation_name, shop_text
 from kubera.transform import harmonize
 
 DKB = [
@@ -191,3 +196,96 @@ def test_answer_for_money_from_a_company_does_not_touch_what_is_bought_there(con
     again = categorize(df, config).set_index("Amount (€)")
     assert again.at[40.0, "Subcategory"] == "Other Income"
     assert again.at[-15.0, "needs_manual_input"]
+
+
+def rupees(kind: str, payee: str, amount: float = -500.0, note: str = "") -> dict[str, object]:
+    row = {"Booking Date": "2026-07-24", "Amount (€)": amount, "Payee": payee, "IBAN": "", "Purpose": note}
+    return row | {"Currency": "INR", "Transaction Type": kind}
+
+
+def test_of_rupee_payments_only_shops_and_companies_are_sent(config: Config) -> None:
+    rows = [
+        rupees("DEBIT CARD", "LAMP CORNER", note="for Anna Example"),
+        rupees("Other", "BIL/ONL/000123456/National A/EXAMPLE AIRLINES_CICI"),
+        rupees("UPI", "GREEN HOTEL", note="with Ben Example"),
+        rupees("UPI", "ANNA EXAMPLE"),
+        rupees("UPI", "ANNA HOTELWALA"),
+        rupees("IMPS", "MMT/IMPS/123456/Ben Example"),
+        rupees("DEBIT CARD", "REFUND SHOP", 500.0),
+        rupees("Other", "SID-TD/ /JANE DOE"),
+    ]
+    df = harmonize([to_frame(rows, iban="H", account_name="H", source="a")], config)
+    prompts: list[str] = []
+    categorize(df, config, spy(prompts))
+    sent = [line.split(": ", 1)[1] for line in "\n".join(prompts).split("\n") if re.match(r"\d+: ", line)]
+    assert sorted(sent) == ["EXAMPLE AIRLINES CICI (India)", "GREEN HOTEL (India)", "LAMP CORNER (India)"]
+
+
+def test_what_waits_for_gemini_is_exactly_what_is_sent(config: Config) -> None:
+    config.state_dir.mkdir(parents=True, exist_ok=True)
+    df = categorize(book(config), config)
+    waiting, prompts = waiting_for_model(df, config), []
+    categorize(df, config, spy(prompts))
+    sent = [line.split(": ", 1)[1] for line in "\n".join(prompts).split("\n") if re.match(r"\d+: ", line)]
+    assert waiting and sorted(sent) == waiting
+
+
+def test_the_owner_can_allow_names_but_never_for_upi(config: Config) -> None:
+    config.send_names = True
+    rows = [
+        rupees("UPI", "ANNA EXAMPLE", note="lamp"),
+        rupees("IMPS", "MMT/IMPS/123456/Ben Example", note="school book"),
+        rupees("Other", "NEFT/Carla Example", 900.0),
+    ]
+    india = harmonize([to_frame(rows, iban="H", account_name="H", source="a")], config)
+    prompts: list[str] = []
+    for df in (book(config), company_book(config), india):
+        categorize(df, config, spy(prompts))
+    sent = "\n".join(prompts)
+    assert "Anna Example Tierarzt" in sent and "MMT IMPS Ben Example school book (India)" in sent
+    assert "Carla Example (India) (money received)" in sent
+    assert "Holzbau Muster GmbH Danke (money received)" in sent
+    assert "ANNA EXAMPLE" not in sent and "lamp" not in sent
+    assert not re.search(r"\d{4}", sent)
+
+
+def test_money_that_went_out_is_never_income(config: Config) -> None:
+    def generate(prompt: str) -> str:
+        return json.dumps([{"id": i, "main_category": "Income", "subcategory": "Salary"} for i in range(20)])
+
+    config.send_names = True
+    out = categorize(book(config), config, generate)
+    salary = out[out["Main Category"] == "Income"]
+    assert len(salary) and (salary["Amount (€)"] > 0).all()
+    assert waiting_for_model(out, config) == []  # refused, but not offered to Gemini again and again
+
+
+@pytest.mark.parametrize(
+    ("text", "currency", "category"),
+    [
+        ("Verfügung Geldautomat Muster", "EUR", ("Banking", "Cash")),
+        ("NFS CASH WDL MUSTER", "INR", ("Banking", "Cash")),
+        ("BIL ONL AIRINDIA_X", "INR", ("Leisure", "Travel")),
+        ("MALABAR GOL", "INR", ("Shopping", "Other Shopping")),
+        ("SID-TD/ /JANE DOE", "INR", ("Savings", "Savings Account")),
+    ],
+)
+def test_clear_words_need_no_model(text: str, currency: str, category: tuple[str, str]) -> None:
+    assert rules.match(text, currency) == category
+
+
+def test_gemini_cannot_make_a_payment_vanish_as_self_transfer(config: Config) -> None:
+    def generate(prompt: str) -> str:
+        return json.dumps(
+            [{"id": i, "main_category": "Banking", "subcategory": "Self Transfer"} for i in range(9)]
+        )
+
+    out = categorize(book(config), config, generate)
+    assert "Self Transfer" not in set(out["Subcategory"])
+
+
+def test_numbers_and_a_page_footer_are_not_sent() -> None:
+    text = "Gas Nord AG Kd. 342985-34 RG-Nr.F25005621764 Abschlag Gläubiger-ID: DE38ZZZ Girokonto 1076379302"
+    assert shop_text(text) == "Gas Nord AG Kd. Abschlag"
+    assert shop_text("NordGmbH 02-12- 02-12- Lastschrift 03.12.25 Abo 7") == "NordGmbH Lastschrift Abo 7"
+    assert len(shop_text("word " * 100)) <= 100

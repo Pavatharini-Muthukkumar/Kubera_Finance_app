@@ -15,7 +15,8 @@ FREQUENCIES = {
 }
 MIN_OCCURRENCES = 3
 MIN_REGULAR_SHARE = 0.75  # share of gaps that must sit inside the band
-MAX_AMOUNT_SPREAD = 0.25  # amounts may vary by 25% around the median (e.g. electricity)
+MAX_AMOUNT_SPREAD = 0.25  # amounts may vary by 25% around what was paid at that time (e.g. electricity)
+_NEIGHBOURS = 5  # payments that say what was usual at that time
 
 
 def _frequency(days: list[float]) -> str:
@@ -46,6 +47,13 @@ def _off_grid(offset: float, anchor: float, period: float, tol: float) -> bool:
     return min(distance, period - distance) > tol
 
 
+def _usual(amounts: pd.Series) -> pd.Series:
+    """Which payments (oldest first) fit the ones around them. A deposit or a part payment does not; a rent
+    that went up does, because the later payments are as high."""
+    around = amounts.rolling(_NEIGHBOURS, center=True, min_periods=(_NEIGHBOURS + 1) // 2).median()
+    return (amounts - around).abs() <= MAX_AMOUNT_SPREAD * around
+
+
 def detect_contracts(df: pd.DataFrame) -> pd.DataFrame:
     """Mark groups of same-account, same-counterparty, same-direction payments
     that repeat at a steady interval with a steady amount."""
@@ -68,12 +76,15 @@ def detect_contracts(df: pd.DataFrame) -> pd.DataFrame:
         order = dates[group.index].dropna().sort_values()
         if len(order) < MIN_OCCURRENCES:
             continue
+        usual = _usual(group["Amount (€)"].astype(float).abs()[order.index])
+        if usual.mean() < MIN_REGULAR_SHARE or usual.sum() < MIN_OCCURRENCES:
+            continue
+        order = order[usual]
         freq = _frequency([(d - order.iloc[0]).days for d in order])
-        amounts = group["Amount (€)"].abs()
-        if not freq or (amounts - amounts.median()).abs().max() > MAX_AMOUNT_SPREAD * amounts.median():
+        if not freq:
             continue
         cid = hashlib.sha1("|".join(map(str, key)).encode()).hexdigest()[:10]
-        df.loc[group.index, "Contract"] = True
-        df.loc[group.index, "Contract Frequency"] = freq
-        df.loc[group.index, "Contract ID"] = cid
+        df.loc[order.index, "Contract"] = True
+        df.loc[order.index, "Contract Frequency"] = freq
+        df.loc[order.index, "Contract ID"] = cid
     return df

@@ -8,7 +8,7 @@ import pandas as pd
 
 from kubera.categorize import categorize
 from kubera.config import Config
-from kubera.schema import COLUMNS
+from kubera.schema import COLUMNS, RENAMED
 from kubera.transform import apply_self_transfers, drop_export_copies
 from kubera.upload import typed
 
@@ -23,7 +23,15 @@ _REDECIDE = (
 
 def read_table(path: Path) -> pd.DataFrame:
     df = pd.read_csv(path, keep_default_na=False)
+    for (main, old), (_, new) in RENAMED.items():
+        df.loc[(df["Main Category"] == main) & (df["Subcategory"] == old), "Subcategory"] = new
     return typed(df.rename(columns={"Amount (₹)": "Amount (€)", "Balance (₹)": "Balance (€)"}))
+
+
+def is_spending(book: pd.DataFrame) -> pd.Series:
+    """Money that left the household: no own transfers, no income, and no unsorted money that came in."""
+    counts = ~book["Excluded from Disposable Income"].astype(bool) & (book["Main Category"] != "Income")
+    return counts & ~((book["Main Category"] == "") & (book["Amount (€)"].astype(float) > 0))
 
 
 def load_book(out: Path, config: Config) -> pd.DataFrame:

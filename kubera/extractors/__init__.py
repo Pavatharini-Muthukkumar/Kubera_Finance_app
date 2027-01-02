@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 
 from kubera.config import Config
-from kubera.extractors import barclays, deutsche_bank, dkb, n26, proven
+from kubera.extractors import barclays, deutsche_bank, dkb, finanzguru, n26, proven
 from kubera.extractors.common import ExtractResult, check_balance, read_pdf_lines
 from kubera.parsers.common import StatementError
 from kubera.passwords import AskPassword
@@ -77,6 +77,8 @@ def extract_file(
             return results
         if not read_pdf_lines(path):
             raise StatementError("no readable text in it (a scan or a photo?), nothing was taken from it")
+    elif finanzguru.is_export(path):
+        return finanzguru.extract(path, config)
     bank = detect_bank(path)
     if bank is None:
         return None

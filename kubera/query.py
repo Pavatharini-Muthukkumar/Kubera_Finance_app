@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
 
 from kubera.ask import (
+    AskBack,
     FreeQuery,
     NotUnderstood,
     OtherTopic,
@@ -24,24 +25,20 @@ from kubera.ask import (
     UnknownPerson,
     run_query,
     run_spending,
-    to_query,
+    understand,
+    with_names,
 )
-from kubera.book import SYMBOLS
+from kubera.book import SYMBOLS, is_spending
 from kubera.budgets import Budgets
 from kubera.config import Config
 from kubera.regular import regular_payments
 from kubera.transfers import own_transfers
+from kubera.trips import Trip, countries
 
 MAX_ROWS = 200
 _MAX_STEPS = 2_000  # of 1,000 database instructions each: stops a query that never ends
 _PARAMETER = re.compile(r"(?<![:\w]):(\w+)")
 _TEXT = re.compile(r"'(?:[^']|'')*'")
-# the card statements end a shop's name with the country it is registered in: "TRATTORIA ROMA IT"
-_COUNTRY = re.compile(
-    r"\s(AE|AT|AU|BE|BG|CA|CH|CN|CY|CZ|DE|DK|EE|ES|FI|FR|GB|GR|HK|HR|HU|IE|IN|IS|IT|JP|KR|LI|LK|LT|LU|LV|MC|MT"
-    r"|MY|NL|NO|NZ|PL|PT|RO|RS|SE|SG|SI|SK|TH|TR|US|VN|ZA)$"
-)
-
 # how the banks print interest: "Int.Pd:", "SB: 12:INT.PD:", "INT ON SB AC", "Interest paid till", "Zinsen"
 _INTEREST = re.compile(r"\bint\.?\s?pd\b|\bint on\b|\binterest\b|\w*zinsen\b", re.I)
 
@@ -49,7 +46,6 @@ _INTEREST = re.compile(r"\bint\.?\s?pd\b|\bint on\b|\binterest\b|\w*zinsen\b", r
 def database(book: pd.DataFrame, config: Config, out: Path) -> sqlite3.Connection:
     """The tables that ``ask.PROMPT`` describes. Own transfers are in none of the spending."""
     amount = book["Amount (€)"].astype(float)
-    card = book["Reference Account"].str.startswith("easybank")
     rows = pd.DataFrame(
         {
             "date": book["Booking Date"],
@@ -65,14 +61,13 @@ def database(book: pd.DataFrame, config: Config, out: Path) -> sqlite3.Connectio
                 config.holder(a, n) or None
                 for a, n in zip(book["Reference Account"], book["Reference Account Name"], strict=True)
             ],
-            "country": book["Payee"].where(card).str.extract(_COUNTRY, expand=False),
+            "country": countries(book),
         }
     )
     rows["interest"] = book["Payee"].str.contains(_INTEREST).astype(int)
     counts = ~book["Excluded from Disposable Income"].astype(bool)
     is_income = rows["category"] == "Income"
-    unsorted = rows["category"].isna()
-    spending = rows[counts & ~is_income & ~(unsorted & (amount > 0))]
+    spending = rows[is_spending(book)]
     transfers = own_transfers(book, config).rename(
         columns={
             "Date": "date",
@@ -104,6 +99,7 @@ def database(book: pd.DataFrame, config: Config, out: Path) -> sqlite3.Connectio
                 "currency": regular["Currency"],
                 "last_paid": regular["Last paid"],
                 "next_payment": regular["Next"],
+                "status": regular["Status"],
             }
         ),
         "limits": pd.DataFrame(limits, columns=["category", "currency", "amount_per_month"]),
@@ -140,13 +136,15 @@ def _only_read(action: int, first: str | None, second: str | None, *_: str | Non
     return sqlite3.SQLITE_DENY
 
 
-def run_free(query: FreeQuery, behind: dict[str, str], db: sqlite3.Connection) -> pd.DataFrame:
+def run_free(
+    query: FreeQuery, behind: dict[str, str], db: sqlite3.Connection, must_use: set[str] | None = None
+) -> pd.DataFrame:
     """The result of the query. ``NotUnderstood`` says what is wrong, without any of the owner's data."""
     code = _TEXT.sub("''", query.sql)
     used = set(_PARAMETER.findall(code))
     if missing := used - set(behind):
         raise NotUnderstood(f"unknown parameter {sorted(missing)}")
-    if unused := set(behind) - used:
+    if unused := (set(behind) if must_use is None else must_use) - used:
         raise NotUnderstood(f"use the parameters {sorted(':' + u for u in unused)}, every name matters")
     if any(" > " in text for text in _TEXT.findall(query.sql)):  # it would silently find nothing
         raise NotUnderstood("category and subcategory are two columns: 'Car > Fuel' matches neither")
@@ -205,6 +203,9 @@ class Result:
     lines: list[str]
     table: pd.DataFrame
     sql: str = ""
+    trip: Trip | None = None  # the page asks for its days and what belongs to it
+    asks: str = ""  # Kubera needs to know something first
+    continues: bool = False  # the question only makes sense with the ones before it
 
 
 def find_answer(
@@ -214,41 +215,57 @@ def find_answer(
     behind: dict[str, str],
     categories: list[str],
     data: tuple[pd.DataFrame, Config, Path],
+    earlier: Sequence[str] = (),
 ) -> Result:
-    """Ask the model for a query and run it. A query that does not work goes back once, with the reason."""
+    """Ask the model for a query and run it. A query that does not work goes back once, with the reason.
+
+    ``earlier``: what was said before in this conversation, with the names replaced too.
+    """
+
+    def attempt(text: str) -> Result:
+        raw = ask_model(text)
+        query, must_use, continues = understand(raw, behind, categories, hidden, earlier)
+        result = _run(query, behind, must_use, *data)
+        result.continues = continues
+        return result
+
     try:
-        return _run(to_query(ask_model(prompt), behind, categories, hidden), behind, *data)
+        return attempt(prompt)
     except (OtherTopic, UnknownPerson):
         raise
     except NotUnderstood as e:
-        again = f"{prompt}\nYour last answer did not work: {e}. Give a corrected JSON object.\n"
-        return _run(to_query(ask_model(again), behind, categories, hidden), behind, *data)
+        return attempt(f"{prompt}\nYour last answer did not work: {e}. Give a corrected JSON object.\n")
 
 
 def _run(
-    query: Query | Spending | FreeQuery, behind: dict[str, str], book: pd.DataFrame, config: Config, out: Path
+    query: Query | Spending | FreeQuery | Trip | AskBack,
+    behind: dict[str, str],
+    must_use: set[str],
+    book: pd.DataFrame,
+    config: Config,
+    out: Path,
 ) -> Result:
+    if isinstance(query, AskBack):
+        return Result([], pd.DataFrame(), asks=with_names(query.question, behind))
+    if isinstance(query, Trip):
+        return Result([], pd.DataFrame(), trip=query)
     if isinstance(query, FreeQuery):
         db = database(book, config, out)
         try:
-            table = run_free(query, behind, db)
-            title = re.sub(r":?\b(Person|Unknown)\d+\b", lambda m: _name(m.group(), behind), query.title)
+            table = run_free(query, behind, db, must_use)
+            title = with_names(query.title, behind)
             lines = [title if len(table) else f"{title}: nothing found."]
-            return Result(lines + remarks(query, db, table.empty), _with_symbols(table), query.sql)
+            return Result(lines + remarks(query, db, table.empty), with_symbols(table), query.sql)
         finally:
             db.close()
     if isinstance(query, Spending):
         answer = run_spending(query, book, config)
-        return Result(answer.lines, _with_symbols(answer.table))
+        return Result(answer.lines, with_symbols(answer.table))
     answer = run_query(query, own_transfers(book, config), sorted(book["Month"].unique()))
-    return Result(answer.lines, _with_symbols(answer.table.drop(columns="Month")))
+    return Result(answer.lines, with_symbols(answer.table.drop(columns="Month")))
 
 
-def _name(placeholder: str, behind: dict[str, str]) -> str:
-    return behind.get(placeholder.lstrip(":"), placeholder).removeprefix("?")
-
-
-def _with_symbols(table: pd.DataFrame) -> pd.DataFrame:
+def with_symbols(table: pd.DataFrame) -> pd.DataFrame:
     """Money as "12.50 €". Counts and shares stay plain numbers."""
     currency = next((c for c in table.columns if c.lower() == "currency"), None)
     if currency is None or table.empty:

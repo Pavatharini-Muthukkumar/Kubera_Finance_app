@@ -16,6 +16,8 @@ RULES: list[tuple[str, str, str]] = [
     # paying the card bill, as Barclays and easybank print it: the whole text, so a shop refund
     # ("Gutschrift Zalando") or a transfer from a person is not caught
     (r"^(gutschrift zahlung|per lastschrift dankend erhalten)$", "Banking", "Credit Card Statement"),
+    (r"\b(geldautomat|bargeldauszahlung)\b", "Banking", "Cash"),
+    (r"\bdarlehensrate\b", "Banking", "Loan"),
     (r"\b(rewe|edeka|aldi|lidl|netto|penny|kaufland|norma|tegut|globus)\b", "Groceries", "Supermarket"),
     (r"\b(dm-drogerie|dm drogerie|rossmann|müller drogerie)\b|^dm\b", "Groceries", "Drugstore"),
     (r"\b(asia markt|indian store|türkischer markt)\b", "Groceries", "International Grocery"),
@@ -24,17 +26,23 @@ RULES: list[tuple[str, str, str]] = [
     (r"\b(starbucks|cafe|café|coffee|bäckerei|backerei)\b", "Dining Out", "Cafe"),
     (r"\b(restaurant|ristorante|pizzeria|trattoria)\b", "Dining Out", "Restaurant"),
     (r"\b(aral|shell|esso|jet tankstelle|total ?energies|tankstelle)\b", "Car", "Fuel"),
-    (r"\b(parkhaus|parking|apcoa|easypark)\b", "Car", "Parking"),
+    (r"\b(parkhaus|parking|parken|parkplatz|parkgarage|tiefgarage)\b", "Car", "Parking"),
+    (
+        r"\b(contipark|apcoa|easypark|paybyphone)\b",
+        "Car",
+        "Parking",
+    ),
     (r"\b(apotheke|pharmacy)\b", "Health", "Pharmacy"),
     (r"\b(techniker krankenkasse|tk |aok|barmer|dak)\b", "Health", "Health Insurance"),
-    (r"\b(miete|rent|hausverwaltung)\b", "Housing", "Rent"),
-    (r"\b(stadtwerke|e\.on|eon |vattenfall|enbw|strom)\b", "Housing", "Electricity"),
+    (r"\b(miete|rent(?!-a)|hausverwaltung)\b", "Housing", "Rent"),
+    (r"\b(stadtwerke|n-ergie|e\.on|eon |vattenfall|enbw|strom)\b", "Housing", "Electricity"),
     (r"\b(telekom|vodafone|o2|1&1|congstar)\b", "Housing", "Internet & Phone"),
     (r"\b(rundfunk|ard zdf|beitragsservice)\b", "Housing", "Broadcast Fee (GEZ)"),
     (r"\b(ikea|poco|xxxlutz|höffner)\b", "Housing", "Furniture"),
     (r"\b(trade republic|scalable|comdirect depot|etf|sparplan)\b", "Savings", "Investments"),
     (r"\b(zalando|h&m|c&a|primark|zara|about you)\b", "Shopping", "Clothing"),
     (r"\b(mediamarkt|media markt|saturn|apple\.com|cyberport)\b", "Shopping", "Electronics"),
+    (r"\bamazon (media|instant video|prime|digital)\b|\bprime video\b", "Leisure", "Subscription"),
     (r"\b(amazon|amzn|ebay|otto|temu|aliexpress)\b", "Shopping", "Online Shopping"),
     (r"\b(netflix|spotify|disney|prime video|youtube premium|dazn|audible)\b", "Leisure", "Subscription"),
     (r"\b(kino|cinema|cinemaxx|uci)\b", "Leisure", "Cinema"),
@@ -43,7 +51,7 @@ RULES: list[tuple[str, str, str]] = [
     (r"\b(mcfit|fitx|urban sports|gym)\b", "Lifestyle", "Gym Membership"),
     (r"\b(friseur|hairdresser|barber)\b", "Lifestyle", "Hairdresser"),
     (
-        r"\b(deutsche bahn|db vertrieb|bahn\.de|mvg|bvg|vgn|hvv|deutschlandticket)\b",
+        r"\b(deutsche bahn(?! connect)|db vertrieb|bahn\.de|mvg|bvg|vgn|hvv|deutschlandticket)\b",
         "Mobility",
         "Public Transport",
     ),
@@ -60,6 +68,7 @@ RULES: list[tuple[str, str, str]] = [
 RULES_INR: list[tuple[str, str, str]] = [
     (r"\bwtax\.pd\b", "Government", "Taxes"),  # tax the bank withholds from NRO interest
     (r"\bint\.pd\b|\bint on sb ac\b|\binterest paid till\b", "Income", "Other Income"),  # bank interest
+    (r"\bnfs cash wdl\b|\batm wdl\b", "Banking", "Cash"),
     (r"\b(dr card charges|amc pins charges)\b", "Banking", "Bank Fees"),
     # ICICI cuts shop names at 11 characters: only names that are still clear are listed
     (r"\b(clinic|hospital|eye cen\w*)\b", "Health", "Doctor"),
@@ -69,12 +78,14 @@ RULES_INR: list[tuple[str, str, str]] = [
     (r"\b(swiggy|zomato)\b", "Dining Out", "Delivery"),
     (r"\b(uber|olacabs|ola cabs|ani technologies|rapido)\b", "Mobility", "Taxi"),
     (r"\b(irctc|redbus|indian railways)\b", "Mobility", "Public Transport"),
-    (r"\b(makemytrip|goibibo|cleartrip|indigo airlines)\b", "Leisure", "Travel"),
+    (r"\b(makemytrip|goibibo|cleartrip|indigo airlines?)\b|\bair ?india", "Leisure", "Travel"),
     (r"\b(netflix|spotify|hotstar)\b", "Leisure", "Subscription"),
     (r"\b(bookmyshow|pvr)\b", "Leisure", "Cinema"),
     (r"\b(amazon|flipkart|meesho)\b", "Shopping", "Online Shopping"),
     (r"\b(myntra|ajio)\b", "Shopping", "Clothing"),
     (r"\b(zerodha|groww)\b", "Savings", "Investments"),
+    (r"^sid-td\b", "Savings", "Savings Account"),  # Axis: into a fixed deposit
+    (r"\bmalabar gol|\bjewell?er", "Shopping", "Other Shopping"),
     (r"\b(apollo pharmacy|pharmeasy|netmeds)\b", "Health", "Pharmacy"),
 ]
 

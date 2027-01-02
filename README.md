@@ -33,7 +33,7 @@ nobody visits; if it does, press the wake-up button and give it about a minute.*
 |---|---|
 | **Proven, not trusted** | For every PDF statement, opening balance + bookings must equal the closing balance, to the cent. A mismatch is refused with the reason, never corrected silently. |
 | **Private by rule** | UPI payments, rupee accounts, Trade Republic transfers and German transfers that may name a person are never sent to the model. A rule, your own note or your answer decides them. |
-| **The model has limits** | Clear merchants are decided by rules. Gemini gets the rest in batches, and any answer outside a fixed table (14 categories, 61 subcategories) is rejected and queued for review. |
+| **The model has limits** | Clear merchants are decided by rules. Gemini gets the rest in batches, and any answer outside a fixed table (14 categories, 62 subcategories) is rejected and queued for review. |
 | **Tests that are tested** | Mutation testing planted 1,635 small bugs in the statement readers; the tests caught 96.9% of them. The first run caught 73%, which showed where the tests were weak. |
 | **Generated inputs** | Property-based tests (Hypothesis) found two real crashes that hand-written examples had missed. |
 | **Checked on every push** | Lint, strict types, 90% branch-coverage floor, dependency audit and secret scan, on Python 3.11 and 3.12. |
@@ -93,8 +93,8 @@ kubera page                # opens in your browser
 | On the page | |
 |---|---|
 | **Month and budgets** | spending per category, and a warning when 80% of your limit is used |
-| **Regular payments** | subscriptions, insurance and rent: cost per month, price changes, ones that stopped |
-| **Ask** | "How much did Anna send to Ben in August?" "How much do we spend on groceries on average each month?" or "How much did we spend in Italy, by category?" Gemini writes the query from a question with the names replaced, and never sees a payment; Kubera checks it and counts |
+| **Regular payments** | subscriptions, insurance and rent: cost per month, price changes; ended ones and ones with old statements stand apart |
+| **Ask** | "How much did Anna send to Ben in August?" "How much do we spend on groceries on average each month?" or "How much did we spend in Italy?" For a trip it asks for the days and suggests the flight and hotel booked before. Gemini writes the query from a question with the names replaced, and never sees a payment; Kubera checks it and counts |
 | **Correct a payment** | your choice always wins, also over Gemini |
 
 ![Monthly totals on the local page](docs/page.png)
@@ -178,10 +178,11 @@ Statements, `samples/`, outputs, `.env`, `kubera.toml`, your answers, your limit
 repository contains only code and synthetic examples. The readers run entirely on your own machine.
 
 Gemini, unless you switch it off, receives the payee and purpose text of bookings no rule could decide. It
-never receives rupee bookings, UPI payments, Trade Republic transfers, or German transfers whose payee may
-be a person. For a transfer to a company it gets only the company's name. Amounts, European IBANs and your own
-names from `kubera.toml` are removed first. The text of card payments and direct debits is sent and can still
-contain a reference number. `kubera run --no-llm` keeps everything local.
+does not receive transfers whose payee may be a person. For a transfer to a company, and for an Indian card
+payment, it gets only the payee's name. Amounts, European IBANs, numbers of 4 or more digits and your own names
+from `kubera.toml` are removed first. You can allow names of people with `send_names = true` in `kubera.toml`:
+fewer questions for you, but then only UPI payments to people stay private. `kubera run --no-llm` keeps
+everything local.
 
 A question on the **Ask** tab also goes to Gemini. Names from `kubera.toml` and names of your private payees
 are replaced first, and no payment is sent. A name Kubera has never seen stays in the question.

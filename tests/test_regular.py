@@ -70,3 +70,49 @@ def test_twice_a_month_is_not_weekly(config: Config) -> None:
     weekly = [(f"2026-10-{d:02d}", -20.0, "Course") for d in (2, 9, 16, 23, 30)]
     found = lines(config, shop, weekly)
     assert list(found) == ["Course"] and found["Course"]["Every"] == "week"
+
+
+def sorted_book(config: Config, category: tuple[str, str], *frames: pd.DataFrame) -> pd.DataFrame:
+    book = harmonize(list(frames), config)
+    book[["Main Category", "Subcategory"]] = list(category)
+    return book
+
+
+def test_a_shop_visited_at_steady_times_is_not_a_regular_payment(config: Config) -> None:
+    visits = frame("DKB", "1", "EUR", *monthly("Star", -50, -50, -50))
+    assert regular_payments(sorted_book(config, ("Car", "Fuel"), visits)).empty
+    assert len(regular_payments(sorted_book(config, ("Insurance", "Liability"), visits))) == 1
+
+
+def test_old_statements_do_not_say_whether_it_still_runs(config: Config) -> None:
+    old = frame("DKB", "1", "EUR", *monthly("Music", -10, -10, -10))
+    new = frame("N26", "2", "EUR", ("2026-09-01", -3.0, "Bakery"))
+    line = regular_payments(harmonize([old, new], config)).iloc[0]
+    assert line["Status"] == "unknown" and line["Per month"] == 0.0
+    assert line["Note"] == "the statements of this account end on 2026-03-05"
+
+
+def test_a_longer_name_on_the_same_account_is_the_same_loan(config: Config) -> None:
+    rows = [*monthly("Example Bank", -800, -800, -800), ("2026-06-05", -800.0, "Example Bank AG Rate 12")]
+    book = harmonize([frame("DKB", "1", "EUR", *rows, ("2026-06-20", -3.0, "Example Bakery"))], config)
+    found = regular_payments(book)
+    assert found["Last paid"].tolist() == ["2026-06-05"] and found["Status"].tolist() == ["running"]
+    assert found["Name"].tolist() == ["Example Bank"]
+
+
+def test_a_loan_now_paid_from_another_account_has_not_ended(config: Config) -> None:
+    old = monthly("Example Bank", -845.71, -845.71, -845.71)
+    first = frame("DKB", "1", "EUR", *old, ("2026-06-20", -3.0, "Bakery"))
+    second = frame("N26", "2", "EUR", ("2026-06-05", -845.71, "Example Bank AG Darlehensrate"))
+    line = regular_payments(harmonize([first, second], config)).iloc[0]
+    assert (line["Last paid"], line["Status"], line["Per month"]) == ("2026-06-05", "running", 845.71)
+
+
+def test_rent_with_a_deposit_and_a_rise_is_found(config: Config) -> None:
+    rent = monthly("Landlord", *[-655] * 6, *[-825] * 4, day=1)
+    found = lines(config, [("2026-01-01", -1000.0, "Landlord"), *rent])["Landlord"]  # the first one: deposit
+    assert (found["Every"], found["Last amount"], found["Per month"]) == ("month", 825.0, 825.0)
+
+
+def test_amounts_that_jump_are_not_regular(config: Config) -> None:
+    assert lines(config, monthly("Shop", -10, -80, -25, -140, -12, -60, -200, -31)) == {}

@@ -25,7 +25,7 @@ COLUMNS = [
     *EXTRACTED_COLUMNS,
     "Main Category",
     "Subcategory",
-    "Categorised By",  # you | note | rule | own-account rule | gemini | "" (still needs a person)
+    "Categorised By",  # you | note | rule | own-account rule | gemini | export | "" (still needs a person)
     "Contract",
     "Contract Frequency",
     "Contract ID",
@@ -41,7 +41,7 @@ COLUMNS = [
     "needs_manual_input",
 ]
 
-# Transaction types that can name a private person: decided by rule or by the owner, never sent to Gemini.
+# Transaction types that can name a private person: see kubera/privacy.py for what may be sent.
 UPI = "UPI"
 IMPS = "IMPS"
 PRIVATE_TRANSFER = "Private Transfer"
@@ -70,11 +70,14 @@ CATEGORIES: dict[str, list[str]] = {
     "Leisure": ["Cinema", "Subscription", "Travel", "Games", "Sports"],
     "Baby": ["Kita", "Baby Supplies", "Toys"],
     "Lifestyle": ["Mobile", "Hairdresser", "Gym Membership", "Other Lifestyle", "Education"],
-    "Banking": ["Bank Fees", "Credit Card Statement", "Credit", "Self Transfer"],
+    "Banking": ["Bank Fees", "Credit Card Statement", "Loan", "Cash", "Self Transfer"],
     "Income": ["Salary", "Other Income", "Child Benefit", "Refunds", "Social Benefits"],
     "Government": ["Taxes", "Social Benefits", "Pension"],
     "Mobility": ["Bicycle", "Public Transport", "Shared Mobility", "Taxi"],
 }
+
+# Names of earlier versions, still in saved results: "Credit" did not say that it is a loan instalment.
+RENAMED = {("Banking", "Credit"): ("Banking", "Loan")}
 
 # Money that only moves between your own pockets. Counting it as income or
 # spending would double it, so it is excluded from disposable income.
