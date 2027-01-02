@@ -32,6 +32,7 @@ from kubera.config import Config, load_config
 from kubera.months import find_gaps, load_statements
 from kubera.query import find_answer, with_symbols
 from kubera.regular import ENDED, RUNNING, UNKNOWN, regular_payments
+from kubera.returned import DECIDED_BY as RETURNED
 from kubera.splits import (
     BACK,
     CASH,
@@ -43,7 +44,10 @@ from kubera.splits import (
     equal_shares,
     maybe_back,
     maybe_bill,
+    maybe_refund,
     names_in,
+    pays_all,
+    problems,
     who_owes,
     with_splits,
 )
@@ -108,7 +112,8 @@ def money_in(df: pd.DataFrame) -> list[str]:
     back = received & is_spending(df)
     still_open = received & (df["Main Category"] == "")
     return [
-        " (paid back)" if b else " (money in)" if o else "" for b, o in zip(back, still_open, strict=True)
+        " (returned)" if r else " (paid back)" if b else " (money in)" if o else ""
+        for r, b, o in zip(df["Categorised By"] == RETURNED, back, still_open, strict=True)
     ]
 
 
@@ -188,20 +193,57 @@ def payment_label(r: pd.Series) -> str:
     return f"{r['Booking Date']}  {money(float(r['Amount (€)']), r['Currency'])}  {r['Payee']}"
 
 
-def split_form(row: pd.Series, splits: Splits, place: str, friends: str = "") -> bool:
-    """Who shared this payment, in equal parts unless the owner changes them. True once it is saved."""
+def refund_form(
+    row: pd.Series, book: pd.DataFrame, splits: Splits, place: str, plan: Plan | None = None
+) -> bool:
+    """Who pays back a part of this payment: friends, an insurance or a shop. True once it is saved.
+
+    Money that is already here is chosen from a list. Otherwise the owner says who will pay how much, in
+    equal parts unless changed.
+    """
     tx_id, paid, currency = str(row["tx_id"]), -float(row["Amount (€)"]), str(row["Currency"])
     now = splits.bills[tx_id]["shares"] if tx_id in splits.bills else {}
+    found = maybe_refund(splits, book, row)
+    if len(found):
+        labels = {str(r["tx_id"]): payment_label(r) for _, r in found.iterrows()}
+        money_id = st.selectbox(
+            "The money is already here",
+            list(labels),
+            index=None,
+            format_func=labels.__getitem__,
+            placeholder="Choose it, the likeliest is first",
+            key=f"{place} refund|{tx_id}",
+        )
+        if money_id:
+            got = found[found["tx_id"] == money_id].iloc[0]
+            most = min(splits.left(got), paid)
+            part = st.number_input(
+                "How much of it is for this payment",
+                min_value=0.01,
+                max_value=most,
+                value=most,
+                key=f"{place} part|{tx_id}|{money_id}",
+                help="One refund can cover several payments. Mark the rest on the other payment.",
+            )
+            if st.button("Save refund", type="primary", key=f"{place} refunded|{tx_id}"):
+                try:
+                    splits.refund(row, got, float(part))
+                except ValueError as e:
+                    st.error(str(e))
+                    return False
+                return True
+            return False
     typed = st.text_input(
-        "Friends who shared it",
-        value=", ".join(now) or friends,
-        placeholder="Anna, Ben",
+        "Or: who will pay you back?",
+        value=", ".join(now or (plan["friends"] if plan else [])),
+        placeholder="Anna, Ben, or the insurance",
         key=f"{place} friends|{tx_id}",
     )
     names = names_in(typed)
     if not names:
         return False
-    usual_shares, shares = equal_shares(paid, names), {}
+    everything = pays_all(names) or bool(plan and plan.get("everything"))
+    usual_shares, shares = equal_shares(paid, names, everything), {}
     for name in names:
         shares[name] = st.number_input(
             f"{plain(name)} owes",
@@ -211,7 +253,7 @@ def split_form(row: pd.Series, splits: Splits, place: str, friends: str = "") ->
             key=f"{place} share|{tx_id}|{len(names)}|{name}",
         )
     st.text(f"Your own share: {money(paid - sum(shares.values()), currency)} of {money(paid, currency)}")
-    if st.button("Save split", type="primary", key=f"{place} split|{tx_id}"):
+    if st.button("Save", type="primary", key=f"{place} split|{tx_id}"):
         try:
             splits.split(row, shares)
         except ValueError as e:
@@ -221,13 +263,13 @@ def split_form(row: pd.Series, splits: Splits, place: str, friends: str = "") ->
     return False
 
 
-def correct_payment(rows: pd.DataFrame, answers: Answers, place: str, splits: Splits) -> None:
-    """Move one of these payments to another category, or split it. ``place`` keeps the same form apart on
-    two tabs."""
+def correct_payment(
+    rows: pd.DataFrame, whole: pd.DataFrame, answers: Answers, place: str, splits: Splits
+) -> None:
+    """Move one of these payments to another category, or mark a refund. ``place`` keeps the same form apart
+    on two tabs."""
     if (shared := rows["Categorised By"] == DECIDED_BY).any():
-        st.caption(
-            "Money a friend paid back has the category of its bill. Change it in the tab Shared bills."
-        )
+        st.caption("Money that was paid back has the category of its payment. Change it in the tab Refunds.")
         rows = rows[~shared]
         if rows.empty:
             return
@@ -270,12 +312,12 @@ def correct_payment(rows: pd.DataFrame, answers: Answers, place: str, splits: Sp
             st.rerun()
     row = rows[rows["tx_id"] == tx_id].iloc[0]
     if float(row["Amount (€)"]) < 0 and is_spending(rows[rows["tx_id"] == tx_id]).all():
-        with st.expander("Split this payment with friends", expanded=tx_id in splits.bills):
-            if split_form(row, splits, place):
+        with st.expander("Refund: someone pays a part back", expanded=tx_id in splits.bills):
+            if refund_form(row, whole, splits, place):
                 st.rerun()
 
 
-def correct_tab(book: pd.DataFrame, answers: Answers, splits: Splits) -> None:
+def correct_tab(book: pd.DataFrame, whole: pd.DataFrame, answers: Answers, splits: Splits) -> None:
     """Any payment can get another category here, whoever decided it."""
     st.caption("Wrong category? Find the payment and choose the right one. Your choice always wins.")
     month = st.selectbox("Month", sorted(book["Month"].unique(), reverse=True), key="correct month")
@@ -286,7 +328,7 @@ def correct_tab(book: pd.DataFrame, answers: Answers, splits: Splits) -> None:
     if rows.empty:
         st.info("No payment found in this month.")
         return
-    correct_payment(rows, answers, "correct", splits)
+    correct_payment(rows, whole, answers, "correct", splits)
 
 
 def transfers_part(moved: pd.DataFrame, month: str) -> None:
@@ -359,7 +401,12 @@ def month_has_open(book: pd.DataFrame, month: str) -> bool:
 
 
 def month_tab(
-    book: pd.DataFrame, moved: pd.DataFrame, answers: Answers, budgets: Budgets, splits: Splits
+    book: pd.DataFrame,
+    whole: pd.DataFrame,
+    moved: pd.DataFrame,
+    answers: Answers,
+    budgets: Budgets,
+    splits: Splits,
 ) -> None:
     owed = who_owes(splits)
     month = st.selectbox("Month", sorted(book["Month"].unique(), reverse=True), key="month")
@@ -375,7 +422,7 @@ def month_tab(
             st.caption("Payments without a category are missing below, so a total may be too low.")
         friends = float(owed[(owed["Month"] == month) & (owed["Currency"] == currency)]["Open"].sum())
         if friends:
-            st.caption(f"Friends still owe you {money(friends, currency)} of this month. See Shared bills.")
+            st.caption(f"{money(friends, currency)} of this month are still to come back. See Refunds.")
         if totals.empty:
             continue
         st.dataframe(
@@ -389,7 +436,7 @@ def month_tab(
             name = rows["Main Category"] + " > " + rows["Subcategory"]
             listed = rows[(rows["Month"] == month) & (name == picked)]
             payments(listed)
-            correct_payment(listed, answers, f"month {currency}", splits)
+            correct_payment(listed, whole, answers, f"month {currency}", splits)
     transfers_part(moved, str(month))
 
 
@@ -429,9 +476,15 @@ def regular_tab(found: pd.DataFrame) -> None:
 
 
 def plan_text(plan: Plan) -> str:
-    amount = f", {money(plan['amount'], plan['currency'] or '')}" if plan["amount"] else ""
-    friends = f" with {', '.join(plan['friends'])}" if plan["friends"] else ""
-    return f"{plan['what']}{friends} on {plan['day']}{amount}"
+    paid, currency, names = plan["amount"], plan["currency"] or "", plan["friends"]
+    text = f"{plan['what']} on {plan['day']}" + (f", {money(paid, currency)}" if paid else "")
+    if not names:
+        return text
+    each = ""
+    if paid:
+        share = equal_shares(paid, names, plan.get("everything", False))[names[0]]
+        each = f" ({money(share, currency)}{' each' if len(names) > 1 else ''})"
+    return f"{text}, to come back from {', '.join(names)}{each}"
 
 
 def noted_part(book: pd.DataFrame, splits: Splits) -> None:
@@ -453,7 +506,7 @@ def noted_part(book: pd.DataFrame, splits: Splits) -> None:
                 )
                 if tx_id:
                     row = found[found["tx_id"] == tx_id].iloc[0]
-                    if split_form(row, splits, f"plan {plan['id']}", ", ".join(plan["friends"])):
+                    if refund_form(row, book, splits, f"plan {plan['id']}", plan):
                         splits.forget(plan["id"])
                         st.rerun()
                 elif st.button("None of these, wait for another statement", key=f"none|{plan['id']}"):
@@ -464,23 +517,39 @@ def noted_part(book: pd.DataFrame, splits: Splits) -> None:
                 st.rerun()
 
 
+PART, EVERYTHING = "Equal parts, one is mine", "Everything, in equal parts"
+
+
 def note_form(book: pd.DataFrame, splits: Splits) -> None:
     with st.form("note", border=True, clear_on_submit=True):
-        st.text("Paid for friends today? Note it now, and Kubera reminds you when the statement is here.")
-        left, right = st.columns(2)
-        what = left.text_input("What", placeholder="Lunch", key="note what")
-        day = right.date_input("Day", value=dt.date.today(), max_value=dt.date.today(), key="note day")
-        friends = st.text_input(
-            "Friends, if you know them already", placeholder="Anna, Ben", key="note friends"
+        st.text(
+            "Paid something that comes back, like lunch for friends or medicine? Note it now, and Kubera "
+            "reminds you when the statement is here."
         )
         left, right = st.columns(2)
-        amount = left.number_input("Whole bill, if you know it", min_value=0.0, step=10.0, key="note amount")
+        what = left.text_input("What", placeholder="Lunch, or Apotheke", key="note what")
+        day = right.date_input("Day", value=dt.date.today(), max_value=dt.date.today(), key="note day")
+        friends = st.text_input(
+            "Who pays you back? One or more names", placeholder="Anna, Ben, or TK", key="note friends"
+        )
+        part = st.radio(
+            "How much comes back",
+            [PART, EVERYTHING],
+            horizontal=True,
+            key="note part",
+            help="An insurance always counts as everything. You can change the amounts later.",
+        )
+        left, right = st.columns(2)
+        amount = left.number_input(
+            "What you paid, if you know it", min_value=0.0, step=10.0, key="note amount"
+        )
         currency = right.selectbox("Currency", sorted(book["Currency"].unique()), key="note currency")
         if st.form_submit_button("Note it", type="primary"):
             if not what.strip():
                 st.error("Write what it was, for example Lunch.")
                 return
-            splits.note(day.isoformat(), what, names_in(friends), float(amount), str(currency))
+            names, all_of_it = names_in(friends), part == EVERYTHING
+            splits.note(day.isoformat(), what, names, float(amount), str(currency), all_of_it)
             st.rerun()
 
 
@@ -519,13 +588,15 @@ def bill_part(tx_id: str, rows: pd.DataFrame, book: pd.DataFrame, splits: Splits
             elif r["Status"] != BACK and st.button("Open it again", key=f"reopen|{key}"):
                 splits.close(tx_id, friend, None)
                 st.rerun()
-        if st.button("Remove this split", key=f"unsplit|{tx_id}"):
+        if st.button("Remove", key=f"unsplit|{tx_id}"):
             splits.remove(tx_id)
             st.rerun()
 
 
 def shared_tab(book: pd.DataFrame, splits: Splits) -> None:
     """Who owes us. ``book`` is the one before ``with_splits``: payments as the bank printed them."""
+    for text in problems(splits, book):
+        st.warning(plain(text))
     noted_part(book, splits)
     owed = who_owes(splits)
     still = owed[owed["Status"] == OPEN]
@@ -534,7 +605,11 @@ def shared_tab(book: pd.DataFrame, splits: Splits) -> None:
         st.caption("Nobody, as far as Kubera knows.")
     else:
         per_friend = still.groupby(["Friend", "Currency"], sort=False)
-        table = per_friend.agg(**{"Still open": ("Open", "sum"), "Since": ("Date", "min")}).reset_index()
+        table = (
+            per_friend.agg(**{"Still open": ("Open", "sum"), "Since": ("Date", "min")})
+            .reset_index()
+            .rename(columns={"Friend": "Who"})
+        )
         table["Still open"] = [
             money(v, c) for v, c in zip(table["Still open"], table["Currency"], strict=True)
         ]
@@ -547,20 +622,20 @@ def shared_tab(book: pd.DataFrame, splits: Splits) -> None:
         with st.expander(f"Settled bills ({settled['tx_id'].nunique()})"):
             for tx_id, rows in settled.groupby("tx_id", sort=False):
                 bill_part(str(tx_id), rows, book, splits)
-    st.subheader("Split a payment")
+    st.subheader("Mark a refund")
     month = st.selectbox("Month", sorted(book["Month"].unique(), reverse=True), key="split month")
     rows = book[(book["Month"] == month) & is_spending(book) & (book["Amount (€)"].astype(float) < 0)]
     labels = {str(r["tx_id"]): payment_label(r) for _, r in rows[::-1].iterrows()}
     chosen = st.selectbox(
         "Payment", list(labels), index=None, format_func=labels.__getitem__, key=f"split payment|{month}"
     )
-    if chosen and split_form(rows[rows["tx_id"] == chosen].iloc[0], splits, "split"):
+    if chosen and refund_form(rows[rows["tx_id"] == chosen].iloc[0], book, splits, "split"):
         st.rerun()
-    st.subheader("Note a shared bill")
+    st.subheader("Note it for later")
     note_form(book, splits)
     st.caption(
-        "Money that came back lowers the cost of its bill, in the month of the bill. What you got in cash is "
-        "in no statement, so the totals do not change."
+        "Money that came back lowers the cost of its payment, in the month of the payment. What you got in "
+        "cash is in no statement, so the totals do not change."
     )
 
 
@@ -575,10 +650,11 @@ def noted_in_chat(noted: Noted, splits: Splits) -> None:
         "amount": noted.amount,
         "currency": noted.currency,
         "not_these": [],
+        "everything": noted.everything or pays_all(friends),
     }
-    st.text(f"Shall I note this shared bill? {plan_text(plan)}")
+    st.text(f"Shall I note this? {plan_text(plan)}")
     if st.button("Note it", type="primary", key="chat note"):
-        splits.note(noted.day, noted.what, friends, noted.amount, noted.currency)
+        splits.note(noted.day, noted.what, friends, noted.amount, noted.currency, noted.everything)
         # the question is done: asking Gemini again would only differ in the names that are known now
         st.session_state["asked"], st.session_state["conversation"] = None, []
         st.session_state["told"] = plan_text(plan)
@@ -613,7 +689,7 @@ def ask_tab(book: pd.DataFrame, config: Config, answers: Answers, out: Path, spl
                 choices[word] = choice
         if len(choices) < len(question.unclear):
             return
-        private = private_words(book) | {w.lower() for f in splits.friends() for w in f.split()}
+        private = private_words(book) | {w.lower() for f in splits.people() for w in f.split()}
         text, behind = hide_names(question, choices, private)
         *earlier, hidden = text.split("\n")
         categories = categories_to_send(answers.categories(), config, private)
@@ -782,16 +858,18 @@ def main(out: Path) -> None:
     st.caption(
         f"{len(whole)} bookings, {open_count} without a category. Your bookings stay on this computer."
     )
+    if count := len(problems(splits, whole)):
+        st.warning(f"{count} of your refunds need a look. See Refunds.")
     for plan in splits.plans:
         if len(maybe_bill(splits, whole, plan)):
-            st.info(f"Your statement is here: {plain(plan_text(plan))}. Choose the payment in Shared bills.")
+            st.info(f"Your statement is here: {plain(plan_text(plan))}. Choose the payment in Refunds.")
     for gap in find_gaps(load_statements(out)):
         st.warning(gap)
     sort, month, shared, regular, limits, chat, correct, mine = st.tabs(
         [
             "Choose categories",
             "Month",
-            "Shared bills",
+            "Refunds",
             "Regular payments",
             "Budgets",
             "Ask",
@@ -802,7 +880,7 @@ def main(out: Path) -> None:
     with sort:
         sort_tab(book, answers, config)
     with month:
-        month_tab(book, moved, answers, budgets, splits)
+        month_tab(book, whole, moved, answers, budgets, splits)
     with shared:
         shared_tab(whole, splits)
     with regular:
@@ -812,7 +890,7 @@ def main(out: Path) -> None:
     with chat:
         ask_tab(book, config, answers, out, splits)
     with correct:
-        correct_tab(book, answers, splits)
+        correct_tab(book, whole, answers, splits)
     with mine:
         answers_tab(book, answers)
 

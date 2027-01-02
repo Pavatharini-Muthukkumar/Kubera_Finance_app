@@ -163,6 +163,11 @@ TALKS: list[tuple[list[str], str, Query | Spending | Trip | Noted | str]] = [
         Spending(None, None, None, NOVEMBER, NOVEMBER),
     ),
     ([], "How much did we spend on groceries since we moved to the new flat?", "ask"),
+    (
+        [],
+        "paid 60 euros for medicine today, TK will refund it",
+        Noted("medicine", ("TK",), 60.0, "EUR", "2026-12-15"),
+    ),
     ([], "i payed for lunch to friends today", Noted("lunch", (), None, None, "2026-12-15")),
     (
         [],

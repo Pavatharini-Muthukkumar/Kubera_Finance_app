@@ -18,6 +18,7 @@ _REDECIDE = (
     "note",
     "rule",
     "own-account rule",
+    "returned",
 )  # decided on this computer, so a changed answer must show at once
 
 
