@@ -16,6 +16,7 @@ from kubera import rules
 from kubera.backup import copy_of_the_day
 from kubera.config import Config
 from kubera.privacy import is_company_transfer, is_private_row, organisation_name
+from kubera.returned import returned
 from kubera.schema import CATEGORIES, IMPS, UPI
 
 Pair = tuple[str, str]
@@ -134,7 +135,8 @@ def parse_choice(text: str, categories: list[Pair]) -> Pair | None:
 
 def questions(df: pd.DataFrame) -> Iterator[tuple[str, str, pd.DataFrame]]:
     """Open payments, one question per unknown note or name: (kind, note or name, its payments)."""
-    todo = df[df["needs_manual_input"]].copy()
+    todo = df[df["needs_manual_input"]]
+    todo = todo.drop(index=todo.index.intersection(list(returned(df)))).copy()  # follows its payment's answer
     if todo.empty:
         return
     todo["_note"] = todo.apply(own_note, axis=1)

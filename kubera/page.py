@@ -32,6 +32,7 @@ from kubera.config import Config, load_config
 from kubera.months import find_gaps, load_statements
 from kubera.query import find_answer, with_symbols
 from kubera.regular import ENDED, RUNNING, UNKNOWN, regular_payments
+from kubera.returned import DECIDED_BY as RETURNED
 from kubera.splits import (
     BACK,
     CASH,
@@ -108,7 +109,8 @@ def money_in(df: pd.DataFrame) -> list[str]:
     back = received & is_spending(df)
     still_open = received & (df["Main Category"] == "")
     return [
-        " (paid back)" if b else " (money in)" if o else "" for b, o in zip(back, still_open, strict=True)
+        " (returned)" if r else " (paid back)" if b else " (money in)" if o else ""
+        for r, b, o in zip(df["Categorised By"] == RETURNED, back, still_open, strict=True)
     ]
 
 

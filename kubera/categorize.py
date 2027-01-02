@@ -15,6 +15,7 @@ from kubera import rules
 from kubera.answers import Answers
 from kubera.config import Config
 from kubera.privacy import is_company_transfer, is_private, purpose_words, text_to_send
+from kubera.returned import is_return, take_category
 from kubera.schema import CATEGORIES, RENAMED, is_valid_category
 from kubera.transform import mark_excluded
 
@@ -224,6 +225,7 @@ def categorize(
       2. note   -- a clear word in the purpose of a transfer to or from a company
       3. gemini -- everything else; each distinct text is asked once, in
                    batches, and remembered in the cache so a re-run is free
+      4. returned -- a payment the bank sent back takes the category of that payment
     Bookings that can name a private person (kubera/privacy.py) are never
     sent to Gemini: without a rule they wait for review.
     With ``generate=None`` only rules and earlier Gemini answers are used.
@@ -269,7 +271,8 @@ def categorize(
 
     cache = CategoryCache(config.state_dir / "category_cache.json")
     owner_names = config.owner_regex()
-    ask_as = {i: text_to_send(df.loc[i], config, owner_names) for i in open_rows()}
+    sent_back = {i for i in open_rows() if is_return(str(df.at[i, "Purpose"]))}  # names no shop: never asked
+    ask_as = {i: text_to_send(df.loc[i], config, owner_names) for i in open_rows() if i not in sent_back}
     # an answer to the longer text of an earlier version still counts
     texts = sorted(
         {t for i, t in ask_as.items() if t and cache.get(t) is None and not cache.get(str(df.at[i, "text"]))}
@@ -286,7 +289,7 @@ def categorize(
         cache.save()
 
     for idx in open_rows().difference(
-        [i for i in received if not ask_as[i]]
+        [*sent_back, *(i for i in received if not ask_as.get(i))]
     ):  # a local file: old answers serve private rows too
         cached = cache.get(ask_as.get(idx, "")) or cache.get(str(df.at[idx, "text"] or ""))
         if cached and cached[0] == "Income" and float(df.loc[idx]["Amount (€)"]) < 0:
@@ -295,6 +298,7 @@ def categorize(
             source = "gemini" if any(cached) else ""  # Gemini looked and found no fitting category
             df.loc[idx, ["Main Category", "Subcategory", "Categorised By"]] = [*cached, source]
 
+    df = take_category(df)
     counts = df["Categorised By"].replace("", "needs review").value_counts().to_dict()
     log.info("categorised: %s (%d Gemini calls for %d new texts)", counts, calls, len(texts))
     df = mark_excluded(df)
@@ -308,6 +312,8 @@ def waiting_for_model(df: pd.DataFrame, config: Config) -> list[str]:
     cache, owner = CategoryCache(config.state_dir / "category_cache.json"), config.owner_regex()
     found = set()
     for _, row in df[df["needs_manual_input"]].iterrows():
+        if is_return(str(row["Purpose"])):
+            continue
         if not cache.get(str(row["text"])):  # an answer that was refused is not asked for again
             found.add(text_to_send(row, config, owner))
     return sorted(t for t in found if t and cache.get(t) is None)

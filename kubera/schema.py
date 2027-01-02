@@ -25,7 +25,8 @@ COLUMNS = [
     *EXTRACTED_COLUMNS,
     "Main Category",
     "Subcategory",
-    "Categorised By",  # you | note | rule | own-account rule | gemini | export | "" (still needs a person)
+    # you | note | rule | own-account rule | returned | gemini | export | "" (still needs a person)
+    "Categorised By",
     "Contract",
     "Contract Frequency",
     "Contract ID",

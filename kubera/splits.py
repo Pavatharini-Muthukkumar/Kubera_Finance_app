@@ -18,6 +18,8 @@ from kubera import rules
 from kubera.backup import copy_of_the_day
 from kubera.book import is_spending
 from kubera.config import Config
+from kubera.returned import DECIDED_BY as RETURNED
+from kubera.returned import returned
 
 CASH, TREAT = "got it another way", "not expected back"
 OPEN, BACK = "open", "paid back"
@@ -236,8 +238,10 @@ def maybe_back(splits: Splits, book: pd.DataFrame, tx_id: str, friend: str) -> p
         & book["Booking Date"].between(bill["day"], last)
         & ~book["Excluded from Disposable Income"].astype(bool)
         & ~book["Subcategory"].isin(_NOT_FRIENDS)
+        & (book["Categorised By"] != RETURNED)
     ]
-    rows = rows[[splits.left(r) > 0 for _, r in rows.iterrows()]]
+    unused = [splits.left(r) > 0 for _, r in rows.iterrows()]
+    rows = rows[pd.Series(unused, index=rows.index, dtype=bool)]  # a bare empty list would drop the columns
     named = [_named(friend, f"{p} {n}") for p, n in zip(rows["Payee"], rows["Purpose"], strict=True)]
     exact = [splits.left(r) == owed for _, r in rows.iterrows()]
     found = rows.assign(_named=named, _exact=exact)
@@ -254,6 +258,7 @@ def maybe_bill(splits: Splits, book: pd.DataFrame, plan: Plan) -> pd.DataFrame:
         & (book["Amount (€)"].astype(float) < 0)
         & book["Booking Date"].between(plan["day"], last)
         & ~book["tx_id"].isin([*splits.bills, *plan["not_these"]])
+        & ~book.index.isin(list(returned(book).values()))
     ]
     if plan["currency"]:
         rows = rows[rows["Currency"] == plan["currency"]]
@@ -279,10 +284,16 @@ def maybe_bill(splits: Splits, book: pd.DataFrame, plan: Plan) -> pd.DataFrame:
 def with_splits(book: pd.DataFrame, splits: Splits) -> pd.DataFrame:
     """Money that was matched to a bill takes its category and month; the day stays the real one.
 
+    The same for a payment the bank sent back, which needs no confirmation.
+
     A payment for several bills, or with a rest, becomes several rows with the same sum. Nothing changes
     while the bill is not in the book or has no category: then there is nothing to take over.
     """
     book = book.assign(**{"Belongs To": ""})
+    for back, sent in returned(book).items():
+        if book.at[back, "Categorised By"] == RETURNED:
+            book.loc[back, _TAKEN_OVER] = book.loc[sent, _TAKEN_OVER]
+            book.loc[back, "Belongs To"] = str(book.loc[sent, "tx_id"])
     if not splits.back or book.empty:
         return book
     bills = book[book["tx_id"].isin(splits.bills) & (book["Main Category"] != "")].set_index("tx_id")

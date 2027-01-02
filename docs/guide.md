@@ -103,6 +103,10 @@ with payments of that day (or up to 5 days later) is there, the page asks which 
 suggested by name or exact amount, and counts only after you confirm it. Then it lowers the cost of the bill, in the
 month of the bill. Cash is in no statement, so it changes no total.
 
+**Returned payments:** when a UPI payment or a NEFT transfer fails, the bank books the money back. Kubera gives the
+return the category and the month of its payment, so both add up to nothing. It needs the same account and amount
+within 10 days; if payments of different categories fit, it asks.
+
 **Countries:** only easybank card statements print one, at the end of the shop's name. It is the country where the
 shop is registered, so an online shop can show another country than the one you were in.
 
